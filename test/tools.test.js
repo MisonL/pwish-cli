@@ -171,3 +171,40 @@ test("garmentBody 未知 mode 回落到幽灵模特而不是发空 from", () => 
   const body = garmentBody({ mode: "whatever", resourceId: "r" });
   assert.equal(body.from, "ghost-model");
 });
+
+test("resultUrls 优先正式结果，忽略预览图与蒙版", async () => {
+  const { resultUrls } = await import("../src/tools.js");
+  // 抠图真实响应形态（实测）：image + small_image + mask + accelerate_*
+  const data = {
+    task_id: "t",
+    state: 1,
+    image: "https://x.aliyuncs.com/big.png",
+    small_image: "https://x.aliyuncs.com/small.png",
+    mask: "https://x.aliyuncs.com/mask.png",
+    accelerate_image: "https://x.aliyuncs.com/fast.png",
+    accelerate_mask: "https://x.aliyuncs.com/fastmask.png",
+  };
+  assert.deepEqual(resultUrls(data), ["https://x.aliyuncs.com/big.png"]);
+});
+
+test("resultUrls 在正式字段缺失时用 accelerate 兜底（而不是报没有图片）", async () => {
+  const { resultUrls } = await import("../src/tools.js");
+  assert.deepEqual(resultUrls({ state: 1, accelerate_image: "https://x.aliyuncs.com/fast.png" }), [
+    "https://x.aliyuncs.com/fast.png",
+  ]);
+});
+
+test("resultUrls 解析生图真实形态：answer[].file（忽略 thumbnail）", async () => {
+  const { resultUrls } = await import("../src/tools.js");
+  const data = {
+    status: 1,
+    answer: [
+      {
+        file: "https://x.aliyuncs.com/out-wm_1.png",
+        file_id: "out-wm_1",
+        thumbnail: "https://x.aliyuncs.com/thumb.png",
+      },
+    ],
+  };
+  assert.deepEqual(resultUrls(data), ["https://x.aliyuncs.com/out-wm_1.png"]);
+});

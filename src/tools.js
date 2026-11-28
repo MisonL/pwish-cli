@@ -359,16 +359,30 @@ export async function convertFormat(client, { file, format = "png", timeoutMs = 
 }
 
 const PRIMARY_KEYS = /^(image|image_?\d+|file|url|image_url|result_url|output)$/;
-/** 预览图、蒙版、原图占位、加速地址都不算正式结果。 */
-const IGNORE_KEYS = /^(small_image|mask|mask_data|thumbnail|cover|accelerate_|ori_image)/;
+/** 预览图、蒙版、原图占位不算结果。 */
+const IGNORE_KEYS = /^(small_image|mask|mask_data|thumbnail|cover|ori_image)/;
+/**
+ * 加速地址（`accelerate_image` / `accelerate_mask`）平时只是同一张图的更快 CDN，
+ * 不能和正式结果并列；但**万一正式字段为空**，它是唯一还能用的地址，
+ * 所以单独收集当兜底，而不是直接丢弃。
+ */
+const FALLBACK_KEYS = /^accelerate_/;
 
 /** 从任意任务结果里提取图片 URL（优先正式结果，忽略预览图与蒙版）。 */
 export function resultUrls(data) {
   const primary = [];
   const others = [];
+  const fallback = [];
   const seen = new Set();
   const visit = (value, key, depth) => {
     if (value == null || depth > 5) return;
+    if (key && FALLBACK_KEYS.test(key)) {
+      if (typeof value === "string" && /^https?:\/\//.test(value) && !seen.has(value)) {
+        seen.add(value);
+        fallback.push(value);
+      }
+      return;
+    }
     if (key && IGNORE_KEYS.test(key)) return;
     if (typeof value === "string") {
       if (!/^https?:\/\//.test(value) || seen.has(value)) return;
@@ -386,5 +400,8 @@ export function resultUrls(data) {
     }
   };
   visit(data, "", 0);
-  return primary.length ? primary : others;
+  // 正式结果 > 其它 http 字段 > 加速地址兜底
+  if (primary.length) return primary;
+  if (others.length) return others;
+  return fallback;
 }

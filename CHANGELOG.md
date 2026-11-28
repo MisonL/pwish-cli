@@ -5,6 +5,28 @@
 
 ## [Unreleased]
 
+## [0.20.4] - 2026-11-28
+
+### Fixed
+
+- **正式结果字段为空时会误判「没有图片」**：实测抠图响应是
+  `{image, small_image, mask, accelerate_image, accelerate_mask}`，其中 `accelerate_*`
+  是同一张图的快速 CDN。此前它们被整体忽略——如果服务端某次只回了 `accelerate_image`，
+  CLI 会直接报「未返回图片」并丢掉已扣额度的结果。现在改为**兜底**：
+  正式字段 > 其它 http 字段 > 加速地址
+
+### Verified（真实接口回捞响应形态）
+
+- 抠图轮询：`image` / `small_image` / `mask` / `accelerate_image` / `accelerate_mask`
+  → CLI 只取 `image`，预览图与蒙版不会混进结果
+- 生图会话 item：`answer[].{file, file_id, thumbnail}` + `status`/`task_status`/`quota`
+  → CLI 取 `file`，忽略 `thumbnail`
+- 顺带确认任务有效期只有 1 小时（超过返 `TASK_EXPIRED`），所以 `pwish download` 要趁早
+
+### Tests
+
+- 新增 3 条（184 → 187）：真实响应形态下的字段取舍、accelerate 兜底、生图 `answer[].file`
+
 ## [0.20.3] - 2026-11-28
 
 ### Fixed
