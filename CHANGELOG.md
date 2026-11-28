@@ -5,6 +5,24 @@
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-11-28
+
+### Fixed
+
+- **数值参数传错会静默出错**：
+  - `--concurrency abc` → `Number("abc")` 是 NaN，`Array.from({length: NaN})` 是空数组，
+    批量任务**一个 worker 都不启动、直接报「全部跳过」**，看起来像端点问题
+  - `--timeout abc` → 超时变成 NaN，`Date.now() - started < NaN` 恒为 false，
+    任务**瞬间被判超时**，一次正常生成被记成失败
+  - `--scale abc`、`--strength abc`、`--type abc`、`--port abc`、`--page/--limit abc` 同类问题
+- 新增 `numberFlag()` 统一校验（非数字 / 非整数 / 越界都给出明确文案），
+  覆盖 `--timeout`、`--concurrency`、`--scale`、`--strength`、`--type`、`--port`、`--limit`、`--page`
+- 参数校验提前到任何网络请求之前（此前 `--concurrency abc` 会先查一次额度才报错）
+
+### Tests
+
+- 新增 3 条：（178 → 181）`numberFlag` 边界、`--concurrency abc` 与 `--timeout abc` 均零请求报错
+
 ## [0.20.1] - 2026-11-28
 
 ### Docs

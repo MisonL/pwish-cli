@@ -65,10 +65,11 @@ async function persistToken(token, { json: asJson = false } = {}) {
 }
 
 async function oauthLogin(args) {
-  const timeoutMs = Number(args.flags.timeout || 600) * 1000;
+  const timeoutMs = timeoutMsOf(args, 600);
   let auth;
   try {
-    auth = await startAuthServer({ timeoutMs, port: Number(args.flags.port || 0) });
+    const port = numberFlag(args.flags.port, { flag: "--port", min: 0, max: 65535, integer: true, fallback: 0 });
+    auth = await startAuthServer({ timeoutMs, port });
   } catch (err) {
     throw new UserError(`无法启动本机授权服务：${err.message}`, "AUTH_SERVER_FAILED");
   }
@@ -389,15 +390,55 @@ export const TOOLS = {
   convert: { label: "格式转换", run: convertFormat, ext: "" },
 };
 
+/**
+ * 数值型参数的统一校验。
+ *
+ * 直接 `Number(raw)` 会把 `abc` 变成 NaN，而 NaN 在下游是**静默灾祸**：
+ * `Array.from({length: NaN})` 是空数组（批量一个 worker 都不启动，全部「跳过」），
+ * `Date.now() - started < NaN` 永远为 false（任务瞬间判定超时）。
+ * 所以非法输入必须在解析阶段就报错。
+ */
+export function numberFlag(raw, { flag, min, max, fallback, integer = false } = {}) {
+  if (raw === undefined || raw === null || raw === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) {
+    throw new UserError(`${flag} 需要数字，收到「${raw}」`, "BAD_NUMBER");
+  }
+  if (integer && !Number.isInteger(n)) {
+    throw new UserError(`${flag} 需要整数，收到「${raw}」`, "BAD_NUMBER");
+  }
+  if (min !== undefined && n < min) throw new UserError(`${flag} 不能小于 ${min}，收到「${raw}」`, "BAD_NUMBER");
+  if (max !== undefined && n > max) throw new UserError(`${flag} 不能大于 ${max}，收到「${raw}」`, "BAD_NUMBER");
+  return n;
+}
+
+/** 秒 → 毫秒（超时统一走这里，避免 NaN 传到轮询循环）。 */
+function timeoutMsOf(args, fallbackSeconds) {
+  const seconds = numberFlag(args.flags.timeout, {
+    flag: "--timeout",
+    min: 1,
+    max: 3600,
+    fallback: fallbackSeconds,
+  });
+  return seconds * 1000;
+}
+
+/** 批量并发：1-4，非法值直接报错而不是静默变成 0 个 worker。 */
+function concurrencyOf(args) {
+  return numberFlag(args.flags.concurrency, { flag: "--concurrency", min: 1, max: 4, integer: true, fallback: 1 });
+}
+
 /** 由命令行参数拼出某个工具的运行参数（单图与批量共用）。 */
 function toolOptions(name, args, image) {
-  const opts = { file: image, timeoutMs: Number(args.flags.timeout || 600) * 1000 };
+  const opts = { file: image, timeoutMs: timeoutMsOf(args, 600) };
   if (name === "upscale") {
     const t = String(args.flags.type || "").toLowerCase();
     opts.type = t === "photo" ? 0 : t === "text" ? 2 : 1;
-    if (args.flags.scale) opts.scaleFactor = Number(args.flags.scale);
+    opts.scaleFactor = numberFlag(args.flags.scale, { flag: "--scale", min: 1, max: 4, integer: true, fallback: 2 });
   }
-  if (name === "restore" && args.flags.type) opts.type = Number(args.flags.type);
+  if (name === "restore" && args.flags.type) {
+    opts.type = numberFlag(args.flags.type, { flag: "--type", min: 0, max: 2, integer: true });
+  }
   if (name === "expand") {
     opts.to = args.flags.to || "";
     for (const edge of ["left", "right", "top", "bottom"]) {
@@ -417,7 +458,7 @@ function toolOptions(name, args, image) {
     if (!mask) throw new UserError("去杂物需要蒙版图。用法：pwish erase ./photo.jpg --mask ./mask.png", "NO_MASK");
     if (!fs.existsSync(mask)) throw new UserError(`蒙版文件不存在：${mask}`, "NO_FILE");
     opts.mask = mask;
-    if (args.flags.strength) opts.strength = Number(args.flags.strength);
+    opts.strength = numberFlag(args.flags.strength, { flag: "--strength", min: 1, max: 5, integer: true, fallback: 3 });
   }
   if (name === "translate") {
     opts.from = String(args.flags.from || "CHS");
@@ -616,6 +657,8 @@ async function cmdBatch(args) {
   const inputs = collectInputs(parts);
   if (!inputs.length) throw new UserError("没有找到可处理的图片", "NO_INPUT");
 
+  // 参数校验先于联网：非法 --concurrency 不该等到额度检查之后才报
+  const concurrency = concurrencyOf(args);
   const client = clientFromConfig(args.flags);
   if (args.flags["dry-run"]) {
     return showPlan({
@@ -642,7 +685,6 @@ async function cmdBatch(args) {
     );
   }
 
-  const concurrency = Math.max(1, Math.min(4, Number(args.flags.concurrency || 1)));
   const results = [];
   let cursor = 0;
   let stopped = false;
@@ -766,7 +808,7 @@ async function cmdGenBatch(args) {
   const pattern = (args.flags.mode || "economy").toLowerCase();
   const format = (args.flags.format || args.flags.f || "png").toLowerCase();
   const count = parseImageCount(args.flags.n);
-  const timeoutMs = Number(args.flags.timeout || 300) * 1000;
+  const timeoutMs = timeoutMsOf(args, 300);
   const outDir = args.flags.out || args.flags.o || loadConfig().outDir;
   if (!["economy", "stable"].includes(pattern)) throw new UserError("--mode 只能是 economy 或 stable");
   if (!RATIOS.includes(ratio)) throw new UserError(`--ratio 不支持 ${ratio}，可用：${RATIOS.join(", ")}`);
@@ -804,10 +846,11 @@ async function cmdGenBatch(args) {
     );
   }
 
+  const concurrency = concurrencyOf(args);
+
   let conversationId = args.flags.conv || args.flags.conversation;
   if (!conversationId) conversationId = (await createConversation(client)).conversation_id;
 
-  const concurrency = Math.max(1, Math.min(4, Number(args.flags.concurrency || 1)));
   const results = [];
   let cursor = 0;
   let stopped = false;
@@ -888,7 +931,7 @@ async function cmdGen(args) {
   const count = parseImageCount(args.flags.n);
   const images = [].concat(args.flags.image || []);
   const outDir = args.flags.out || args.flags.o || loadConfig().outDir;
-  const timeoutMs = Number(args.flags.timeout || 300) * 1000;
+  const timeoutMs = timeoutMsOf(args, 300);
   const client = clientFromConfig(args.flags);
 
   if (!["economy", "stable"].includes(pattern)) throw new UserError("--mode 只能是 economy 或 stable");
@@ -1026,7 +1069,7 @@ async function cmdSuite(args) {
   const ratio = args.flags.ratio || args.flags.r || "1:1";
   const pattern = (args.flags.mode || "economy").toLowerCase();
   const outDir = args.flags.out || args.flags.o || loadConfig().outDir;
-  const timeoutMs = Number(args.flags.timeout || 900) * 1000;
+  const timeoutMs = timeoutMsOf(args, 900);
   const client = clientFromConfig(args.flags);
 
   if (args.flags["dry-run"]) {
@@ -1162,7 +1205,7 @@ async function cmdDetail(args) {
   const ratio = args.flags.ratio || args.flags.r || "1:1";
   const pattern = (args.flags.mode || "economy").toLowerCase();
   const outDir = args.flags.out || args.flags.o || loadConfig().outDir;
-  const timeoutMs = Number(args.flags.timeout || 900) * 1000;
+  const timeoutMs = timeoutMsOf(args, 900);
   const client = clientFromConfig(args.flags);
 
 
@@ -1309,7 +1352,7 @@ async function cmdTask(args) {
 
 async function cmdHistory(args) {
   const client = clientFromConfig(args.flags);
-  const perPage = Number(args.flags.limit || 20);
+  const perPage = numberFlag(args.flags.limit, { flag: "--limit", min: 1, max: 100, integer: true, fallback: 20 });
   let items = [];
   if (args.flags.all) {
     // --all：翻页拉全量（最多 20 页，避免无限循环）
@@ -1320,7 +1363,8 @@ async function cmdHistory(args) {
       if (batch.length < perPage) break;
     }
   } else {
-    const data = await listConversations(client, { page: Number(args.flags.page || 1), perPage });
+    const page = numberFlag(args.flags.page, { flag: "--page", min: 1, integer: true, fallback: 1 });
+    const data = await listConversations(client, { page, perPage });
     items = data?.items || [];
   }
   if (args.flags.json) return json(items), 0;

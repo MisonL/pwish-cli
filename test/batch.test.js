@@ -76,3 +76,56 @@ test("collectInputs 返回绝对路径，便于后续按名与去重", () => {
   const [abs] = collectInputs([dir]);
   assert.ok(path.isAbsolute(abs), `应为绝对路径：${abs}`);
 });
+
+test("numberFlag 拒绝非数字/越界/非整数，避免 NaN 传到下游", async () => {
+  const { numberFlag } = await import("../src/cli.js");
+  const { UserError } = await import("../src/config.js");
+
+  assert.equal(numberFlag(undefined, { flag: "--x", fallback: 7 }), 7);
+  assert.equal(numberFlag("3", { flag: "--x" }), 3);
+  assert.throws(() => numberFlag("abc", { flag: "--concurrency" }), /需要数字/);
+  assert.equal(numberFlag("", { flag: "--x", min: 1, fallback: undefined }), undefined, "空串按未传处理");
+  assert.throws(() => numberFlag("1.5", { flag: "--concurrency", integer: true }), /需要整数/);
+  assert.throws(() => numberFlag("0", { flag: "--timeout", min: 1 }), /不能小于 1/);
+  assert.throws(() => numberFlag("9", { flag: "--concurrency", max: 4 }), /不能大于 4/);
+  assert.throws(() => numberFlag("Infinity", { flag: "--timeout" }), /需要数字/);
+});
+
+test("--concurrency abc 在联网前就报错（此前会静默变成 0 个 worker）", async () => {
+  const { main } = await import("../src/cli.js");
+  const { UserError } = await import("../src/config.js");
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, "a.png"), "x");
+
+  const saved = process.env.PWISH_TOKEN;
+  process.env.PWISH_TOKEN = "v2,10000001,482,0123456789abcdef0123456789abcdef";
+  try {
+    await assert.rejects(
+      () => main(["batch", "cutout", dir, "--concurrency", "abc"]),
+      (err) => err instanceof UserError && /--concurrency 需要数字/.test(err.message),
+    );
+  } finally {
+    if (saved === undefined) delete process.env.PWISH_TOKEN;
+    else process.env.PWISH_TOKEN = saved;
+  }
+});
+
+test("--timeout abc 在联网前就报错（此前会让轮询瞬间判超时）", async () => {
+  const { main } = await import("../src/cli.js");
+  const { UserError } = await import("../src/config.js");
+  const dir = tmpDir();
+  const img = path.join(dir, "a.png");
+  fs.writeFileSync(img, "x");
+
+  const saved = process.env.PWISH_TOKEN;
+  process.env.PWISH_TOKEN = "v2,10000001,482,0123456789abcdef0123456789abcdef";
+  try {
+    await assert.rejects(
+      () => main(["cutout", img, "--timeout", "abc"]),
+      (err) => err instanceof UserError && /--timeout 需要数字/.test(err.message),
+    );
+  } finally {
+    if (saved === undefined) delete process.env.PWISH_TOKEN;
+    else process.env.PWISH_TOKEN = saved;
+  }
+});
