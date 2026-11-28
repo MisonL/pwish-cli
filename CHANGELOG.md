@@ -5,6 +5,19 @@
 
 ## [Unreleased]
 
+## [0.19.6] - 2026-11-28
+
+### Tests
+
+- 新增 `test/e2e-all-tools.test.js`（15 条）：**全部 14 个图片工具**参数化端到端覆盖
+  - 每个工具断言：命中正确 endpoint、按工具期望扩展名落盘、文件名带原图前缀、无 `.part` 残留
+  - `erase`：断言原图与蒙版各自上传，`source_resource_id` ≠ `mask_resource_id`
+  - `whitebg`：断言两图进 `source_resource_ids`、`template_type=1`、`from=product-restore`
+  - `expand --to 16:9`：断言依赖上传回调返回的宽高（假服务补齐 `width/height`）
+  - 全部工具 `--dry-run` 均打印「预计消耗」且**零建任务请求**
+- 这一步直接堵住 0.18.1 那类回归的盲区：此前只有 3 个工具被真实跑过，其余只能靠单测
+- 测试 156 → 171
+
 ## [0.19.5] - 2026-11-28
 
 ### Docs（skill 从命令手册升级为决策手册）
