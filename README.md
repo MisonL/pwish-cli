@@ -79,7 +79,7 @@ CLI 会自动在其中创建 `pwish/` 子目录；`--dir` 已经以 `pwish` 结�
 ```bash
 npm run verify   # = npm run check + npm test（CI 同一套）
 npm run check    # 自检：语法 / 未使用 import / 硬编码凭证 / 输出层规范
-npm test         # node --test，171 个用例
+npm test         # node --test，178 个用例
 npm run test:watch
 ```
 
@@ -303,6 +303,7 @@ pwish flatlay ./dress.jpg --ratio 1:1 -o out/flat
 pwish whitebg -i ./product.jpg -i ./reference.jpg -o out/clean
 
 # 一个目录里的商品图全部抠成透明底
+# 同一张图被重复传入（目录里已包含、又单独写一遍）只处理一次，不会重复扣额度
 pwish batch cutout ./photos -o out/cut --concurrency 2
 
 # 同一套提示词，给每张商品图各出一张图
