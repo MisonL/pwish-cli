@@ -559,18 +559,37 @@ export function isQuotaExhausted(err) {
 }
 
 /** 把位置参数展开成图片列表：目录取一层图片，文件原样保留。 */
+/**
+ * 收集待处理图片：目录展开 + 单文件，按真实路径去重。
+ *
+ * 去重是必须的：`pwish batch cutout ./photos ./photos/a.png` 这种写法（目录里已经包含 a.png）
+ * 不去重就会把同一张图跑两遍，白白多扣一次额度。符号链接也会被 realpath 归一。
+ */
 export function collectInputs(parts) {
   const files = [];
+  const seen = new Set();
+  const push = (file) => {
+    const abs = path.resolve(file);
+    let key = abs;
+    try {
+      key = fs.realpathSync(abs);
+    } catch {
+      /* 已存在性检查在前面，realpath 失败就退回 resolve 结果 */
+    }
+    if (seen.has(key)) return;
+    seen.add(key);
+    files.push(abs);
+  };
   for (const part of parts) {
     if (!fs.existsSync(part)) throw new UserError(`路径不存在：${part}`, "NO_FILE");
     const stat = fs.statSync(part);
     if (stat.isDirectory()) {
       for (const name of fs.readdirSync(part).sort()) {
         const abs = path.join(part, name);
-        if (fs.statSync(abs).isFile() && IMAGE_EXT.test(name)) files.push(abs);
+        if (fs.statSync(abs).isFile() && IMAGE_EXT.test(name)) push(abs);
       }
     } else {
-      files.push(part);
+      push(part);
     }
   }
   return files;

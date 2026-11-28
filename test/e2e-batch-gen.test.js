@@ -1,0 +1,209 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { main } from "../src/cli.js";
+import { UserError } from "../src/config.js";
+import { setSink } from "../src/output.js";
+import { resetFetch, setFetch } from "../src/net.js";
+
+/**
+ * `batch gen` 的端到端测试：目录里每张图各生成一张，提示词来自 --prompt 或 --prompt-file。
+ * 全走本地假服务，零网络；重点验证「提示词与图片的对应关系」和条数校验。
+ */
+
+const TOKEN = "v2,10000001,482,0123456789abcdef0123456789abcdef";
+const OSS = "https://picwishsz.oss-cn-shenzhen.aliyuncs.com";
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 9]);
+
+function bytes(buf) {
+  return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+}
+
+function json(obj) {
+  return { ok: true, status: 200, text: async () => JSON.stringify(obj) };
+}
+
+function fakeService({ failFor = () => false } = {}) {
+  const calls = [];
+  let seq = 0;
+  let taskSeq = 0;
+  const impl = async (url, init = {}) => {
+    const u = String(url);
+    const method = init.method || "GET";
+    const parsed = new URL(u);
+    const body = typeof init.body === "string" ? safeJson(init.body) : null;
+    calls.push({ path: parsed.pathname, method, body, query: Object.fromEntries(parsed.searchParams) });
+
+    if (u.includes("vips/all-free-counts")) return json({ status: 200, data: { vip: "0" } });
+    if (parsed.pathname.endsWith("/image/conversations")) return json({ status: 200, data: { conversation_id: "conv-1" } });
+    if (u.includes("authorizations/oss")) {
+      const objects = {};
+      for (const n of body.filenames || []) objects[n] = `pub/${++seq}-${n}`;
+      return json({
+        status: 200,
+        data: {
+          bucket: "picwishsz",
+          endpoint: "oss-cn-shenzhen.aliyuncs.com",
+          objects,
+          credential: { access_key_id: "id", access_key_secret: "sec", security_token: "tok" },
+        },
+      });
+    }
+    if (u.startsWith(`${OSS}/`)) {
+      if (method === "PUT") return json({ data: { resource_id: `rid-${seq}`, width: 800, height: 600 } });
+      return { ok: true, status: 200, arrayBuffer: async () => bytes(PNG) };
+    }
+    if (parsed.pathname.endsWith("/tasks/login/image-messages") && method === "POST") {
+      taskSeq += 1;
+      return json({ status: 200, data: { task_id: `task-${taskSeq}`, message_id: `msg-${taskSeq}` } });
+    }
+    if (parsed.pathname.endsWith("/tasks/login/image-messages/batch")) {
+      const ids = (parsed.searchParams.get("task_ids") || "").split(",").filter(Boolean);
+      const items = {};
+      for (const id of ids) {
+        items[id] = failFor(id)
+          ? { task_id: id, state: -1, progress: 100, error: "生成失败" }
+          : { task_id: id, state: 1, progress: 100, answer: [{ file: `${OSS}/${id}.png` }] };
+      }
+      return json({ status: 200, data: { items } });
+    }
+    throw new Error(`假服务未模拟：${method} ${u}`);
+  };
+  return { impl, calls };
+}
+
+function safeJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+function workspace(t, files = ["b.png", "a.png", "c.png"]) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-bgen-"));
+  const photos = path.join(dir, "photos");
+  const outDir = path.join(dir, "out");
+  fs.mkdirSync(photos);
+  for (const name of files) fs.writeFileSync(path.join(photos, name), PNG);
+  t.after(() => {
+    resetFetch();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  return { dir, photos, outDir };
+}
+
+async function runCLI(argv) {
+  let out = "";
+  setSink((chunk) => {
+    out += chunk;
+  });
+  try {
+    const code = await main(argv);
+    return { code: code ?? 0, out };
+  } catch (err) {
+    out += `${err.message}\n`;
+    if (err instanceof UserError) return { code: err.code === "NO_TOKEN" ? 3 : 2, out };
+    return { code: 1, out };
+  } finally {
+    setSink(null);
+  }
+}
+
+function withEnv(fn) {
+  const saved = { token: process.env.PWISH_TOKEN, base: process.env.PWISH_API_BASE };
+  process.env.PWISH_TOKEN = TOKEN;
+  process.env.PWISH_API_BASE = "http://127.0.0.1:1/api";
+  return Promise.resolve(fn()).finally(() => {
+    if (saved.token === undefined) delete process.env.PWISH_TOKEN;
+    else process.env.PWISH_TOKEN = saved.token;
+    if (saved.base === undefined) delete process.env.PWISH_API_BASE;
+    else process.env.PWISH_API_BASE = saved.base;
+  });
+}
+
+test("batch gen --prompt-file：每行对应一张图，顺序按文件名排序", async (t) => {
+  const { photos, outDir, dir } = workspace(t);
+  const promptFile = path.join(dir, "prompts.txt");
+  fs.writeFileSync(promptFile, "第一张的描述\n第二张的描述\n第三张的描述\n");
+  const api = fakeService();
+  setFetch(api.impl);
+
+  const res = await withEnv(() =>
+    runCLI(["batch", "gen", photos, "--prompt-file", promptFile, "-o", outDir, "--json"]),
+  );
+  assert.equal(res.code, 0, res.out);
+
+  const creates = api.calls.filter((c) => c.method === "POST" && c.path.endsWith("/tasks/login/image-messages"));
+  assert.equal(creates.length, 3, "3 张图应各建一个任务");
+
+  // 文件名排序是 a.png → b.png → c.png，所以提示词按此顺序对应
+  assert.deepEqual(
+    creates.map((c) => c.body.prompt),
+    ["第一张的描述", "第二张的描述", "第三张的描述"],
+  );
+  assert.equal(creates[0].body.conversation_id, "conv-1", "整批共用一个会话");
+
+  const payload = JSON.parse(res.out);
+  assert.equal(payload.total, 3);
+  assert.equal(payload.ok, 3);
+  assert.equal(fs.readdirSync(outDir).length, 3);
+});
+
+test("batch gen --prompt-file 只有 1 行时复用到所有图", async (t) => {
+  const { photos, outDir, dir } = workspace(t);
+  const promptFile = path.join(dir, "one.txt");
+  fs.writeFileSync(promptFile, "统一的白底商品图\n");
+  const api = fakeService();
+  setFetch(api.impl);
+
+  const res = await withEnv(() => runCLI(["batch", "gen", photos, "--prompt-file", promptFile, "-o", outDir]));
+  assert.equal(res.code, 0, res.out);
+
+  const prompts = api.calls
+    .filter((c) => c.method === "POST" && c.path.endsWith("/tasks/login/image-messages"))
+    .map((c) => c.body.prompt);
+  assert.deepEqual(prompts, ["统一的白底商品图", "统一的白底商品图", "统一的白底商品图"]);
+});
+
+test("batch gen 提示词条数与图片数不一致：退出码 2 且零请求", async (t) => {
+  const { photos, outDir, dir } = workspace(t);
+  const promptFile = path.join(dir, "two.txt");
+  fs.writeFileSync(promptFile, "只有一条\n第二条\n");
+  const api = fakeService();
+  setFetch(api.impl);
+
+  const res = await withEnv(() => runCLI(["batch", "gen", photos, "--prompt-file", promptFile, "-o", outDir]));
+  assert.equal(res.code, 2);
+  assert.match(res.out, /数量必须一致/);
+  assert.deepEqual(api.calls, [], "参数校验必须在联网前完成");
+});
+
+test("batch gen 单张失败不影响其它张，退出码 1 且汇总失败数", async (t) => {
+  const { photos, outDir } = workspace(t, ["a.png", "b.png"]);
+  const api = fakeService({ failFor: (id) => id === "task-1" });
+  setFetch(api.impl);
+
+  const res = await withEnv(() => runCLI(["batch", "gen", photos, "--prompt", "白底图", "-o", outDir, "--json"]));
+  assert.equal(res.code, 1, res.out);
+
+  const payload = JSON.parse(res.out);
+  assert.equal(payload.total, 2);
+  assert.equal(payload.failed, 1);
+  assert.equal(payload.ok, 1);
+  assert.equal(payload.results.filter((r) => r.ok).length, 1, "成功的那张仍要产出");
+});
+
+test("batch gen 支持目录与单文件混传，且不重复处理", async (t) => {
+  const { photos, outDir } = workspace(t, ["a.png", "b.png"]);
+  const extra = path.join(photos, "b.png"); // 与目录内容重复
+  const api = fakeService();
+  setFetch(api.impl);
+
+  const res = await withEnv(() => runCLI(["batch", "gen", photos, extra, "--prompt", "白底图", "-o", outDir]));
+  assert.equal(res.code, 0, res.out);
+  const creates = api.calls.filter((c) => c.method === "POST" && c.path.endsWith("/tasks/login/image-messages"));
+  assert.equal(creates.length, 2, "重复文件不应被处理两次");
+});

@@ -57,3 +57,22 @@ test("isQuotaExhausted 只在额度类错误上返回 true", async () => {
   assert.equal(isQuotaExhausted(new Error("boom")), false);
   assert.equal(isQuotaExhausted(null), false);
 });
+
+test("collectInputs 按真实路径去重：目录与其中的文件混传只算一次", () => {
+  const dir = tmpDir();
+  for (const name of ["a.png", "b.png"]) fs.writeFileSync(path.join(dir, name), "x");
+
+  const inputs = collectInputs([dir, path.join(dir, "a.png"), `${dir}/./b.png`]);
+  assert.equal(inputs.length, 2, `重复路径不应重复计入：${inputs.join(", ")}`);
+  assert.deepEqual(
+    inputs.map((f) => path.basename(f)).sort(),
+    ["a.png", "b.png"],
+  );
+});
+
+test("collectInputs 返回绝对路径，便于后续按名与去重", () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, "c.png"), "x");
+  const [abs] = collectInputs([dir]);
+  assert.ok(path.isAbsolute(abs), `应为绝对路径：${abs}`);
+});
