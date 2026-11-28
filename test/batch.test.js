@@ -129,3 +129,50 @@ test("--timeout abc 在联网前就报错（此前会让轮询瞬间判超时）
     else process.env.PWISH_TOKEN = saved;
   }
 });
+
+test("enumFlag 拒绝非法枚举并给出可用值", async () => {
+  const { enumFlag } = await import("../src/cli.js");
+  assert.equal(enumFlag(undefined, { flag: "--x", allowed: ["a"], fallback: "a" }), "a");
+  assert.equal(enumFlag("A", { flag: "--x", allowed: ["a"] }), "a");
+  assert.equal(enumFlag("4k", { flag: "--size", allowed: ["1K", "2K", "4K"] }), "4K");
+  assert.throws(() => enumFlag("9K", { flag: "--size", allowed: ["1K", "2K"] }), /--size 不支持「9K」，可用：1K \/ 2K/);
+});
+
+test("生成类参数在联网前校验：-s 9K / --format gif 都不发请求", async () => {
+  const { main } = await import("../src/cli.js");
+  const { UserError } = await import("../src/config.js");
+  const saved = process.env.PWISH_TOKEN;
+  process.env.PWISH_TOKEN = "v2,10000001,482,0123456789abcdef0123456789abcdef";
+  try {
+    await assert.rejects(
+      () => main(["gen", "一只猫", "-s", "9K"]),
+      (err) => err instanceof UserError && /--size 不支持/.test(err.message),
+    );
+    await assert.rejects(
+      () => main(["gen", "一只猫", "--format", "gif"]),
+      (err) => err instanceof UserError && /--format 不支持/.test(err.message),
+    );
+  } finally {
+    if (saved === undefined) delete process.env.PWISH_TOKEN;
+    else process.env.PWISH_TOKEN = saved;
+  }
+});
+
+test("服装类画幅不接受 auto，非法比例本地拦下", async () => {
+  const { main } = await import("../src/cli.js");
+  const { UserError } = await import("../src/config.js");
+  const dir = tmpDir();
+  const img = path.join(dir, "cloth.png");
+  fs.writeFileSync(img, "x");
+  const saved = process.env.PWISH_TOKEN;
+  process.env.PWISH_TOKEN = "v2,10000001,482,0123456789abcdef0123456789abcdef";
+  try {
+    await assert.rejects(
+      () => main(["mannequin", img, "--ratio", "auto"]),
+      (err) => err instanceof UserError && /--ratio 不支持/.test(err.message),
+    );
+  } finally {
+    if (saved === undefined) delete process.env.PWISH_TOKEN;
+    else process.env.PWISH_TOKEN = saved;
+  }
+});

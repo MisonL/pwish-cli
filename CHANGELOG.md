@@ -5,6 +5,23 @@
 
 ## [Unreleased]
 
+## [0.20.3] - 2026-11-28
+
+### Fixed
+
+- **枚举参数写错会静默降级或白跑一次**：
+  - `gen -s 9K`：`SIZE_TO_QUALITY[9K]` 取不到就回落 `high`，用户以为出了 9K 图，实际是 2K
+  - `gen --format gif`：服务端只认 png/jpeg，会把非法值原样下发
+  - `mannequin/flatlay --ratio 7:3`（含 `auto`）：服装接口只接受站点画幅，写错要白传一次图
+  - `convert --format tiff`：此前靠 tools 层兜底报错，现在在参数阶段就拦下
+- 新增 `enumFlag()`：非法值直接报错并列出可用项，大小写不敏感并归一（`-s 4k` → `4K`）
+- 覆盖 `--size`（1K/2K/2K+/4K）、单图工具 `--format`（png/jpeg）、`convert --format`
+  （jpg/png/webp/bmp/gif）、服装 `--ratio`（不含 `auto`）
+
+### Tests
+
+- 新增 3 条（181 → 184）：`enumFlag` 边界、生成参数零请求校验、服装画幅拒绝 `auto`
+
 ## [0.20.2] - 2026-11-28
 
 ### Fixed

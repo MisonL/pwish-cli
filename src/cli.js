@@ -412,6 +412,23 @@ export function numberFlag(raw, { flag, min, max, fallback, integer = false } = 
   return n;
 }
 
+/** 生图清晰度（服务端只认这几档，写错会静默降级成 2K）。 */
+const GEN_SIZES = ["1K", "2K", "2K+", "4K"];
+/** 服装类工具的画幅：站点不接受 auto，只认具体比例。 */
+const GARMENT_RATIOS = RATIOS.filter((r) => r !== "auto");
+
+/** 枚举参数校验：比服务端拒绝更早、错误信息更明确。 */
+export function enumFlag(raw, { flag, allowed, fallback, caseSensitive = false } = {}) {
+  if (raw === undefined || raw === null || raw === "") return fallback;
+  const value = caseSensitive ? String(raw) : String(raw).toLowerCase();
+  const list = caseSensitive ? allowed : allowed.map((x) => String(x).toLowerCase());
+  if (!list.includes(value)) {
+    throw new UserError(`${flag} 不支持「${raw}」，可用：${allowed.join(" / ")}`, "BAD_ENUM");
+  }
+  // 返回原始列表中的规范写法（比如 -s 4k → 4K）
+  return allowed[list.indexOf(value)];
+}
+
 /** 秒 → 毫秒（超时统一走这里，避免 NaN 传到轮询循环）。 */
 function timeoutMsOf(args, fallbackSeconds) {
   const seconds = numberFlag(args.flags.timeout, {
@@ -465,10 +482,14 @@ function toolOptions(name, args, image) {
     opts.to = String(args.flags.to || "ENG");
   }
   if (name === "mannequin" || name === "flatlay") {
-    opts.ratio = args.flags.ratio || args.flags.r || "1:1";
+    opts.ratio = enumFlag(args.flags.ratio || args.flags.r, {
+      flag: "--ratio", allowed: GARMENT_RATIOS, fallback: "1:1",
+    });
   }
   if (name === "convert") {
-    opts.format = String(args.flags.format || args.flags.f || "png").toLowerCase();
+    opts.format = enumFlag(args.flags.format || args.flags.f, {
+      flag: "--format", allowed: ["jpg", "png", "webp", "bmp", "gif"], fallback: "png",
+    });
   }
   return opts;
 }
@@ -804,9 +825,13 @@ async function runGenOnce(client, { prompt, image, conversationId, model, ratio,
 async function cmdGenBatch(args) {
   const model = resolveModel(args.flags.model || args.flags.m);
   const ratio = args.flags.ratio || args.flags.r || "auto";
-  const sizeName = (args.flags.size || args.flags.s || "2K").toUpperCase();
+  const sizeName = enumFlag(args.flags.size || args.flags.s, {
+    flag: "--size", allowed: GEN_SIZES, fallback: "2K",
+  });
   const pattern = (args.flags.mode || "economy").toLowerCase();
-  const format = (args.flags.format || args.flags.f || "png").toLowerCase();
+  const format = enumFlag(args.flags.format || args.flags.f, {
+    flag: "--format", allowed: ["png", "jpeg"], fallback: "png",
+  });
   const count = parseImageCount(args.flags.n);
   const timeoutMs = timeoutMsOf(args, 300);
   const outDir = args.flags.out || args.flags.o || loadConfig().outDir;
@@ -925,9 +950,13 @@ async function cmdGen(args) {
 
   const model = resolveModel(args.flags.model || args.flags.m);
   const ratio = args.flags.ratio || args.flags.r || "auto";
-  const sizeName = (args.flags.size || args.flags.s || "2K").toUpperCase();
+  const sizeName = enumFlag(args.flags.size || args.flags.s, {
+    flag: "--size", allowed: GEN_SIZES, fallback: "2K",
+  });
   const pattern = (args.flags.mode || "economy").toLowerCase();
-  const format = (args.flags.format || args.flags.f || "png").toLowerCase();
+  const format = enumFlag(args.flags.format || args.flags.f, {
+    flag: "--format", allowed: ["png", "jpeg"], fallback: "png",
+  });
   const count = parseImageCount(args.flags.n);
   const images = [].concat(args.flags.image || []);
   const outDir = args.flags.out || args.flags.o || loadConfig().outDir;
@@ -1065,7 +1094,9 @@ async function cmdSuite(args) {
   }
 
   const model = resolveModel(args.flags.model || args.flags.m || "gemini-3");
-  const sizeName = (args.flags.size || args.flags.s || "2K").toUpperCase();
+  const sizeName = enumFlag(args.flags.size || args.flags.s, {
+    flag: "--size", allowed: GEN_SIZES, fallback: "2K",
+  });
   const ratio = args.flags.ratio || args.flags.r || "1:1";
   const pattern = (args.flags.mode || "economy").toLowerCase();
   const outDir = args.flags.out || args.flags.o || loadConfig().outDir;
@@ -1201,7 +1232,9 @@ async function cmdDetail(args) {
   }
 
   const model = resolveModel(args.flags.model || args.flags.m || "gemini-3");
-  const sizeName = (args.flags.size || args.flags.s || "2K").toUpperCase();
+  const sizeName = enumFlag(args.flags.size || args.flags.s, {
+    flag: "--size", allowed: GEN_SIZES, fallback: "2K",
+  });
   const ratio = args.flags.ratio || args.flags.r || "1:1";
   const pattern = (args.flags.mode || "economy").toLowerCase();
   const outDir = args.flags.out || args.flags.o || loadConfig().outDir;
