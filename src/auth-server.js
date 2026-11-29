@@ -102,7 +102,7 @@ export function startAuthServer({
   pollQr = pollWechatQr, // 仅测试注入用：避免用例依赖上游网络
 } = {}) {
   const pkce = createPkce();
-  const state = newState();
+  let state = newState(); // 交接成功后置空：state 是一次性的
   const codes = new Map(); // code -> { token, challenge, expiresAt }
   let qrCache = null; // { hashKey, qrUrl, at }
   let settled = false;
@@ -144,28 +144,62 @@ export function startAuthServer({
   let lastPollAt = 0; // 二维码轮询节流
 
   const server = http.createServer(async (req, res) => {
-    const actualPort = server.address()?.port ?? port;
-    const url = new URL(req.url, `http://${req.headers.host || host}`);
+    // Host 头是外部输入：`Host: a b` 会让 new URL 抛 TypeError，
+    // 而 async handler 里抛错会变成 unhandledRejection，直接把 CLI 进程打死。
+    let url;
+    try {
+      const actualPort = server.address()?.port ?? port;
+      url = new URL(req.url, `http://${req.headers.host || host}`);
 
-    const hostHeader = String(req.headers.host || "");
-    const esc = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (!new RegExp(`^(${esc(host)}|localhost):${actualPort}$`).test(hostHeader)) {
-      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("forbidden host");
+      const hostHeader = String(req.headers.host || "");
+      const esc = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (!new RegExp(`^(${esc(host)}|localhost):${actualPort}$`).test(hostHeader)) {
+        res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("forbidden host");
+        return;
+      }
+    } catch {
+      try {
+        res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("bad request");
+      } catch {
+        /* 连接已断开 */
+      }
       return;
     }
 
+    // 三个安全头一起下发：本页只应被同源脚本访问，且不应把带 state 的 URL 作为 Referer 外泄
+    const securityHeaders = {
+      "Referrer-Policy": "no-referrer",
+      "X-Frame-Options": "DENY",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "no-store",
+    };
     const sendHtml = (code, body) => {
-      res.writeHead(code, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      res.writeHead(code, { "Content-Type": "text/html; charset=utf-8", ...securityHeaders });
       res.end(body);
     };
     const sendJson = (code, obj) => {
-      res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", ...securityHeaders });
       res.end(JSON.stringify(obj));
     };
 
-    /** 只接受与打开登录页相同的 UA：本机其他进程即使拿到 state 也过不了这一关。 */
-    const fromLoginPage = () => pageUA !== null && String(req.headers["user-agent"] || "") === pageUA;
+    /**
+     * 只接受与打开登录页相同的 UA。
+     * 空 UA 不算凭据（否则首个无 UA 请求会把 pageUA 置空，之后谁都能过）。
+     */
+    const fromLoginPage = () => {
+      const ua = String(req.headers["user-agent"] || "");
+      return pageUA !== null && pageUA !== "" && ua !== "" && ua === pageUA;
+    };
+
+    /** 跨站请求防护：只接受同源（登录页）发起的 POST，且必须是 JSON。 */
+    const fromSameOrigin = () => {
+      const originHeader = String(req.headers.origin || "");
+      if (originHeader && originHeader !== origin) return false;
+      const ct = String(req.headers["content-type"] || "");
+      return ct.includes("application/json");
+    };
 
     try {
       // 授权端点：登录页
@@ -174,8 +208,15 @@ export function startAuthServer({
           sendHtml(400, renderErrorPage("state 不匹配，请重新执行 pwish login"));
           return;
         }
-        pageUA = String(req.headers["user-agent"] || "");
+        // 首次设定后不再改写：否则任何拿到 state 的本机进程都能把自己的 UA 绑上去
+        if (pageUA === null) pageUA = String(req.headers["user-agent"] || "");
         sendHtml(200, renderLoginPage({ origin, state }));
+        return;
+      }
+
+      // 所有 POST 都要求同源 + JSON：挡住跨站「简单请求」与 text/plain 走私
+      if (req.method === "POST" && !fromSameOrigin()) {
+        sendJson(403, { message: "跨站请求被拒绝" });
         return;
       }
 
@@ -298,6 +339,8 @@ export function startAuthServer({
           return;
         }
         sendHtml(200, renderDonePage());
+        // state 一次性：兑换成功后立即失效，防止同一个 state 被重复使用
+        state = "";
         settle(resolveToken, { token: result.token });
         return;
       }
@@ -340,13 +383,21 @@ export function startAuthServer({
       });
     });
 
+  // 客户端发来畸形请求（坏 Host、坏 URL）时不能让进程崩：只回 400 并保持服务可用
+  server.on("clientError", (err, socket) => {
+    if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+    else socket.destroy();
+  });
+
   return new Promise((resolve, reject) => {
     server.once("error", (err) => {
       clearTimeout(timer);
       if (err.code === "EADDRINUSE") {
         reject(
           new Error(
-            `端口 ${port} 已被占用。换一个端口重试：pwish login --port ${port + 1}，或省略 --port 让系统自动分配`,
+            port === 0
+              ? "系统未能分配本地端口，请重试，或用 pwish login --port 指定一个端口"
+              : `端口 ${port} 已被占用。换一个端口重试：pwish login --port ${port + 1}，或省略 --port 让系统自动分配`,
           ),
         );
         return;

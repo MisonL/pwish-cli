@@ -72,3 +72,32 @@ test("download 找不到时给出保留期提示，退出码 1", async () => {
   assert.match(res.stderr, /只保留 1 小时/);
   assert.match(res.stderr, /pwish history/);
 });
+
+test("--json 模式下错误也输出机器可读 JSON（stdout），退出码不变", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const bin = path.join(import.meta.dirname, "..", "bin", "pwish.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-jsonerr-"));
+  try {
+    const res = spawnSync(process.execPath, [bin, "download", "no-such-id", "--json"], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: dir,
+        PWISH_CONFIG_DIR: path.join(dir, "c"),
+        PWISH_NO_AUTO_UPGRADE: "1",
+        // 有 token 才会走到「找不到任务」这一步，否则先报未登录（3）
+        PWISH_TOKEN: "v2,10000001,482,0123456789abcdef0123456789abcdef",
+      },
+    });
+    assert.equal(res.status, 1, "找不到仍然是 1");
+    const payload = JSON.parse(res.stdout);
+    assert.equal(payload.error.code, "NOT_FOUND");
+    assert.match(payload.error.message, /没有找到/);
+    assert.match(res.stderr, /没有找到/, "人看的版本仍在 stderr");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

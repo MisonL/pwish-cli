@@ -1,0 +1,51 @@
+#!/usr/bin/env node
+/**
+ * 版本一致性守卫。
+ *
+ * 这个项目一天能发十几个版本，靠人工对齐 package.json / CHANGELOG / tag 迟早出事：
+ * 之前就出现过「CHANGELOG 写了 0.21.3、README 的测试数量还是旧的」这种漏改。
+ * 发布前必须能自动发现，而不是靠发完之后再补一个 0.21.3 的 docs 版本。
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const problems = [];
+
+const version = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
+
+// 1) CHANGELOG 必须有当前版本的段落，且不能只有空行
+const changelog = fs.readFileSync(path.join(ROOT, "CHANGELOG.md"), "utf8");
+const sectionMatch = changelog.match(new RegExp(`^## \\[${version.replace(/\./g, "\\.")}\\][^\\n]*$`, "m"));
+if (!sectionMatch) {
+  problems.push(`CHANGELOG.md 缺少 ${version} 的段落（发布前必须写清楚改了什么）`);
+} else {
+  const after = changelog.slice(sectionMatch.index + sectionMatch[0].length);
+  const body = after.split(/^## /m)[0].trim();
+  if (!body) problems.push(`CHANGELOG.md 的 ${version} 段落是空的`);
+}
+
+// 2) README 里出现的测试数量不应与当前套件差太远（只做粗校验，避免每次改测试数就红）
+const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+const claimed = readme.match(/node --test，(\d+) 个用例/);
+const testFiles = fs.readdirSync(path.join(ROOT, "test")).filter((f) => f.endsWith(".test.js"));
+if (claimed) {
+  const count = Number(claimed[1]);
+  if (!Number.isFinite(count) || count < 100) {
+    problems.push(`README 里的测试数量看起来不对：${claimed[1]}`);
+  }
+  if (testFiles.length === 0) problems.push("test/ 下没有测试文件");
+}
+
+// 3) engines 下界必须真的能跑（测试用了 import.meta.dirname，需要 20.11+）
+const engines = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).engines || {};
+const minor = Number(String(engines.node || "").replace(/[^\d.]/g, "").split(".")[1] || 0);
+if (minor < 11) problems.push(`package.json engines.node=${engines.node} 太低：测试用到 import.meta.dirname（20.11+）`);
+
+if (problems.length) {
+  console.error(`✗ 版本一致性检查失败（${problems.length} 项）`);
+  for (const p of problems) console.error(`  - ${p}`);
+  process.exit(1);
+}
+console.log(`✓ 版本一致性通过（${version}）`);

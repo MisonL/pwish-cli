@@ -136,7 +136,13 @@ test("授权码一次性：服务还活着时重放就被拒绝", async (t) => {
   // 400 才证明「授权码被消费」，而不是「连不上所以失败」。
   const replay = await fetch(redirect);
   assert.equal(replay.status, 400);
-  assert.match(await replay.text(), /授权码/);
+  // 现在 state 在成功兑换后立即作废，所以重放先撞到「state 不匹配」也是正确拒绝；
+  // 授权码本身也已被消费，两种文案都证明重放拿不到第二份凭据
+  assert.match(await replay.text(), /授权码|state 不匹配/);
+
+  // state 一次性：兑换成功后连登录页都不该再打开
+  const reuse = await fetch(`${auth.origin}/authorize?state=${encodeURIComponent(stateOf(auth))}`);
+  assert.equal(reuse.status, 400, "state 兑换后必须失效");
 
   const { token } = await auth.waitForToken();
   assert.equal(token, TOKEN);
@@ -213,8 +219,17 @@ test("登录相关接口必须带匹配的 state，本机其他进程不能凭�
   t.after(() => auth.close());
   await openPage(auth);
 
+  // 没带 JSON 体的裸 POST 现在会先被「同源 + JSON」这道门挡下（403），一样是拒绝
   const noState = await fetch(`${auth.origin}/api/qrcode`, { method: "POST" });
-  assert.equal(noState.status, 400);
+  assert.equal(noState.status, 403);
+
+  // 带齐 JSON 头、只是 state 不对 → 400
+  const missingState = await fetch(`${auth.origin}/api/qrcode`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(missingState.status, 400);
 
   const wrongState = await fetch(`${auth.origin}/api/qrcode/poll`, {
     method: "POST",

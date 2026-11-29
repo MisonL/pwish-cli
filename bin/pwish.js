@@ -3,23 +3,38 @@ import { main } from "../src/cli.js";
 import { UserError } from "../src/config.js";
 import { ApiError } from "../src/api.js";
 import { runUpgradeCheck } from "../src/upgrade.js";
+import { dim, red, reset } from "../src/output.js";
+
+/** --json 时错误也要机器可读：stdout 输出 {error:{code,message}}，人看的版本仍走 stderr。 */
+function jsonError(err) {
+  if (!process.argv.slice(2).includes("--json")) return;
+  const payload = {
+    error: {
+      code: err?.code || err?.name || "ERROR",
+      message: String(err?.message || err),
+      ...(err?.taskIds ? { taskIds: err.taskIds } : {}),
+    },
+  };
+  process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
+}
 
 try {
   const code = await main(process.argv.slice(2));
   process.exitCode = code ?? 0;
 } catch (err) {
+  jsonError(err);
   if (err instanceof UserError) {
-    process.stderr.write(`\u001b[31m✗ ${err.message}\u001b[0m\n`);
+    process.stderr.write(`${red}✗ ${err.message}${reset}\n`);
     if (err.hint) process.stderr.write(`${err.hint}\n`);
     // 未登录 → 3；「没找到」属于任务层面失败 → 1；其余是参数/用法错误 → 2
     const TASK_LEVEL = new Set(["NOT_FOUND", "NO_RESULT"]);
     process.exitCode = err.code === "NO_TOKEN" ? 3 : TASK_LEVEL.has(err.code) ? 1 : 2;
   } else if (err instanceof ApiError) {
-    process.stderr.write(`\u001b[31m✗ ${err.message}\u001b[0m\n`);
+    process.stderr.write(`${red}✗ ${err.message}${reset}\n`);
     if (process.env.PWISH_DEBUG) process.stderr.write(`${JSON.stringify(err.payload, null, 2)}\n`);
     process.exitCode = err.code === "UNAUTHORIZED" || err.code === "NO_TOKEN" ? 3 : 1;
   } else {
-    process.stderr.write(`\u001b[31m✗ ${err?.message || err}\u001b[0m\n`);
+    process.stderr.write(`${red}✗ ${err?.message || err}${reset}\n`);
     if (process.env.PWISH_DEBUG) process.stderr.write(`${err?.stack}\n`);
     process.exitCode = 1;
   }
@@ -33,7 +48,7 @@ try {
   if (!skip) {
     try {
       const result = await runUpgradeCheck();
-      if (result?.notice) process.stderr.write(`\u001b[2m${result.notice}\u001b[0m\n`);
+      if (result?.notice) process.stderr.write(`${dim}${result.notice}${reset}\n`);
     } catch {
       /* 升级检查永远不影响命令本身的退出码 */
     }

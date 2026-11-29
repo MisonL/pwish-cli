@@ -41,14 +41,16 @@ export async function pollTask(
       const progress = Number(data.progress ?? 0);
       onProgress?.({ state, progress, data, elapsedMs: Date.now() - started });
       // 失败优先于完成：有的任务会同时回 state<0 与 progress=100
-      if (state < 0) {
-        throw new Error(`任务失败（state=${state}）${data.error ? `：${data.error}` : ""}`);
+      if (isFailureState(state)) {
+        throw new Error(failureText(state, data));
       }
-      if (state === 1 || progress === 100) return data;
+      // 完成判据必须两边一致：只看 progress=100 会在结果 URL 落库前就返回，
+      // 上层拿到空 answers 后报「未返回图片」，其实再等一会儿就好
+      if (isDoneState(state, data)) return data;
     }
     await new Promise((r) => setTimeout(r, intervalMs));
   }
-  if (last && (Number(last.state) === 1 || Number(last.progress) === 100)) return last;
+  if (last && isDoneState(Number(last.state), last)) return last;
   throw new Error(`等待超时（${Math.round(timeoutMs / 1000)}s）。任务可能仍在服务端排队，稍后用 \`pwish task <task_id>\` 查询。`);
 }
 
@@ -73,7 +75,8 @@ async function batchTasks(client, taskIds) {
     timeout: 60_000,
   });
   const items = res.data?.items;
-  if (items && typeof items === "object") return items;
+  // 数组也会满足 typeof === "object"，直接当映射用会让所有 id 查不到、轮询白等到超时
+  if (items && typeof items === "object" && !Array.isArray(items)) return items;
   const list = Array.isArray(res.data) ? res.data : [];
   const map = {};
   for (const item of list) {
@@ -83,26 +86,89 @@ async function batchTasks(client, taskIds) {
   return map;
 }
 
-export async function waitForTasks(client, taskIds, { timeoutMs = 300_000, intervalMs = 3000, onProgress } = {}) {
+/** 站点把这些正数状态码也当「终态失败」用，不能只认 state<0。 */
+const FAILURE_STATES = new Map([
+  [-1, "任务失败（state=-1）"],
+  [15021, "任务已过期（站点只保留 1 小时）"],
+  [15500, "任务不存在（可能已过期）"],
+]);
+
+export function isFailureState(state) {
+  return FAILURE_STATES.has(Number(state));
+}
+
+export function failureText(state, data = {}) {
+  const label = FAILURE_STATES.get(Number(state)) || `任务失败（state=${state}）`;
+  return `${label}${data.error ? `：${data.error}` : ""}`;
+}
+
+/** 完成判据：state=1，或「进度 100 且已带结果」——两条轮询路径必须一致。 */
+export function isDoneState(state, data = {}) {
+  if (Number(state) === 1) return true;
+  const hasAnswer = Array.isArray(data.answer) && data.answer.length > 0;
+  const hasImages = Array.isArray(data.images) && data.images.length > 0;
+  return Number(data.progress) === 100 && (hasAnswer || hasImages);
+}
+
+/**
+ * 批量轮询。
+ *
+ * 生成期动辄几分钟，期间一次网关抖动不该让所有已扣费任务作废：
+ * 查询失败先重试，连续 `maxConsecutiveErrors` 次才放弃；放弃时把已完成的条目
+ * 和 task_id 一起交给调用方，用户还能用 `pwish task <id>` 找回结果。
+ */
+export async function waitForTasks(
+  client,
+  taskIds,
+  { timeoutMs = 300_000, intervalMs = 3000, onProgress, maxConsecutiveErrors = 5 } = {},
+) {
   const done = new Map();
   const started = Date.now();
+  let errorCount = 0;
+  let missCount = 0;
   while (Date.now() - started < timeoutMs) {
-    const map = await batchTasks(client, taskIds.filter((id) => !done.has(id)));
+    const pending = taskIds.filter((id) => !done.has(id));
+    let map;
+    try {
+      map = await batchTasks(client, pending);
+      errorCount = 0;
+      missCount = 0;
+    } catch (err) {
+      errorCount += 1;
+      if (errorCount >= maxConsecutiveErrors) {
+        err.taskIds = taskIds;
+        err.done = done;
+        err.message = `${err.message}\n（已重试 ${errorCount} 次仍失败；任务可能在服务端完成，用 \`pwish task <task_id>\` 按 id 查询）`;
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, intervalMs));
+      continue;
+    }
+    if (!map || (pending.length > 0 && Object.keys(map).length === 0)) {
+      // 批量接口偶尔返回空对象；连续多次全空才认为异常
+      missCount += 1;
+      if (missCount > 10) {
+        const err = new Error("任务查询连续返回空结果，已放弃（可用 `pwish task <task_id>` 逐个查询）");
+        err.taskIds = taskIds;
+        throw err;
+      }
+    }
     for (const id of taskIds) {
-      const item = map[id];
+      const item = map?.[id];
       if (!item || done.has(id)) continue;
       const state = Number(item.state ?? item.status ?? 0);
       const progress = Number(item.progress ?? 0);
-      const hasAnswer = Array.isArray(item.answer) && item.answer.length > 0;
       onProgress?.({ taskId: id, state, progress, item });
-      // 失败优先于完成：和 pollTask 保持一致，避免 state<0 + progress=100 被当成成功
-      if (state < 0) done.set(id, { ...item, failed: true });
-      else if (state === 1 || (progress === 100 && hasAnswer)) done.set(id, item);
+      // 失败优先于完成：和 pollTask 保持一致
+      if (isFailureState(state)) done.set(id, { ...item, failed: true, error: failureText(state, item) });
+      else if (isDoneState(state, item)) done.set(id, item);
     }
     if (done.size === taskIds.length) break;
     await new Promise((r) => setTimeout(r, intervalMs));
   }
-  for (const id of taskIds) if (!done.has(id)) done.set(id, { task_id: id, failed: true, timeout: true });
+  for (const id of taskIds) {
+    if (!done.has(id)) done.set(id, { task_id: id, failed: true, timeout: true, error: "等待超时" });
+  }
   return done;
 }
 
@@ -163,6 +229,19 @@ export function assertSafeUrl(raw) {
   return parsed.toString();
 }
 
+/** 目标已存在时追加 `-1`、`-2`…，绝不静默覆盖已有结果。 */
+export function uniquePath(file) {
+  if (!fs.existsSync(file)) return file;
+  const dir = path.dirname(file);
+  const ext = path.extname(file);
+  const stem = path.basename(file, ext);
+  for (let i = 1; i < 1000; i += 1) {
+    const candidate = path.join(dir, `${stem}-${i}${ext}`);
+    if (!fs.existsSync(candidate)) return candidate;
+  }
+  throw new Error(`同名文件过多，无法落盘：${file}`);
+}
+
 export async function downloadImage(url, outDir, basename, fallbackExt = ".png", { timeoutMs = 120_000 } = {}) {
   fs.mkdirSync(outDir, { recursive: true });
   const safeUrl = assertSafeUrl(url);
@@ -173,7 +252,18 @@ export async function downloadImage(url, outDir, basename, fallbackExt = ".png",
   const file = path.join(outDir, `${fitName(sanitizeName(basename))}${ext}`);
   let res;
   try {
-    res = await netFetch(safeUrl, { signal: AbortSignal.timeout(timeoutMs) });
+    // 不自动跟随重定向：白名单只校验了首跳，302 可以把请求带到任意主机（含内网）。
+    // 每一跳都重新走 assertSafeUrl 再决定是否继续。
+    res = await netFetch(safeUrl, { signal: AbortSignal.timeout(timeoutMs), redirect: "manual" });
+    let hops = 0;
+    while (res.status >= 300 && res.status < 400 && res.headers?.get?.("location") && hops < 5) {
+      hops += 1;
+      const next = assertSafeUrl(new URL(res.headers.get("location"), safeUrl).toString());
+      res = await netFetch(next, { signal: AbortSignal.timeout(timeoutMs), redirect: "manual" });
+    }
+    if (res.status >= 300 && res.status < 400) {
+      throw new Error(`结果地址重定向次数过多：${safeUrl.slice(0, 120)}`);
+    }
   } catch (err) {
     throw new Error(err.name === "TimeoutError" ? `下载超时（${Math.round(timeoutMs / 1000)}s）` : `下载失败：${err.message}`);
   }
@@ -181,8 +271,9 @@ export async function downloadImage(url, outDir, basename, fallbackExt = ".png",
   const buf = Buffer.from(await res.arrayBuffer());
   // HTTP 200 + XML/JSON 错误体（签名过期等）不能当图片落盘
   assertImageBytes(buf, safeUrl);
-  writeFileAtomic(file, buf);
-  return { file, bytes: buf.length };
+  const finalFile = uniquePath(file);
+  writeFileAtomic(finalFile, buf);
+  return { file: finalFile, bytes: buf.length };
 }
 
 /** 套图 / 详情图任务（tasks/login/suite/{id}），返回含 items 的原始 data。 */
@@ -271,7 +362,7 @@ export async function verifyToken(client) {
   return true;
 }
 
-export async function freeCounts(client, cfg) {
+export async function freeCounts(client, cfg = client?.cfg) {
   // 站点按 website 返回不同的计数字段；默认 zh（product_id 482 就是中文站），
   // 不能因为调用方没传 cfg 就退化成 en。
   const website = cfg?.language === "en" ? "en" : "zh";

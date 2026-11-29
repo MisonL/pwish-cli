@@ -19,6 +19,8 @@ import {
   garmentModel,
   convertFormat,
   resultUrls,
+  TARGET_ASPECT,
+  TRANSLATE_LANGS,
 } from "./tools.js";
 import { log, say, json, cyan, green, yellow, dim, reset, setQuiet } from "./output.js";
 import { timestamp, safeName } from "./filename.js";
@@ -162,6 +164,7 @@ const QUOTA_ROWS = [
 ];
 
 const DESIGN_ROWS = [
+  ["文生图（固定提示词）", "text2img"],
   ["套图", "suite"],
   ["详情图", "detail"],
   ["AI 图片编辑", "edit"],
@@ -229,7 +232,7 @@ function showPlan({ action, steps, quota, kind, key, json: asJson = false }) {
   }
   say(`${cyan}计划${reset} ${action}`);
   say(`  预计消耗：${free ? "0 次（实测该工具不扣次数）" : `${steps} 次`}${remain === undefined ? "" : `（当前剩余 ${remain} 次）`}`);
-  if (remain !== undefined && steps > remain) say(`  ${yellow}! 额度不够，实际执行会被预检拦下${reset}`);
+  if (!free && remain !== undefined && cost > remain) say(`  ${yellow}! 额度不够，实际执行会被预检拦下${reset}`);
   say(`  ${dim}（--dry-run 不上传图片、不建任务；去掉该参数才真正执行）${reset}`);
   return 0;
 }
@@ -357,7 +360,7 @@ function cmdModels(args) {
     say(`  ${key.padEnd(20)} ${String(m.id).padEnd(5)} ${m.label}`);
   }
   say(`\n${cyan}比例: ${RATIOS.join(", ")}`);
-  say(`${cyan}清晰度: 1K, 2K, 2K+（--size）`);
+  say(`${cyan}清晰度: ${GEN_SIZES.join(", ")}（--size）`);
   say(`${cyan}模式: economy（经济，默认）, stable（稳定）`);
   return 0;
 }
@@ -385,6 +388,21 @@ function cmdSkill(args) {
   }
   if (args.flags.install) {
     fs.mkdirSync(targetDir, { recursive: true });
+    // 目标已存在且内容不同：先备份再覆盖，别把用户自己改过的 skill 静默冲掉
+    if (fs.existsSync(target)) {
+      const same = fs.readFileSync(target, "utf8") === fs.readFileSync(builtin, "utf8");
+      if (!same) {
+        if (!args.flags.force) {
+          throw new UserError(
+            `${target} 已存在且与内置版本不同。\n` +
+              `确认要覆盖请加 --force（原文件会备份为 SKILL.md.bak）`,
+            "SKILL_EXISTS",
+          );
+        }
+        fs.copyFileSync(target, `${target}.bak`);
+        log(`${yellow}! 已备份原文件 → ${target}.bak${reset}`);
+      }
+    }
     fs.copyFileSync(builtin, target);
     log(`${green}✓${reset} skill 已安装 → ${target}`);
     log(`现在告诉 agent「用 pwish skill 生成一张电商图」即可。`);
@@ -497,14 +515,23 @@ export function precheckImages(files) {
       continue;
     }
     let head = Buffer.alloc(0);
+    let fd = null;
     try {
-      const fd = fs.openSync(file, "r");
+      fd = fs.openSync(file, "r");
       const buf = Buffer.alloc(16);
       const bytes = fs.readSync(fd, buf, 0, 16, 0);
-      fs.closeSync(fd);
       head = buf.subarray(0, bytes);
     } catch {
       /* 读不了开头就交给服务端判断 */
+    } finally {
+      // 读失败也要关：批量上千张时泄漏 fd 会直接 EMFILE
+      if (fd !== null) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          /* ignore */
+        }
+      }
     }
     if (head.length && !sniffImageExt(head)) {
       warnings.push(`${name}：开头字节不像常见图片格式（png/jpeg/webp/gif/bmp），仍会尝试上传`);
@@ -522,7 +549,10 @@ export function precheckImages(files) {
 function toolOptions(name, args, image) {
   const opts = { file: image, timeoutMs: timeoutMsOf(args, 600) };
   if (name === "upscale") {
-    const t = String(args.flags.type || "").toLowerCase();
+    const t = String(args.flags.type || "").trim().toLowerCase();
+    if (t && !["general", "photo", "text"].includes(t)) {
+      throw new UserError(`--type 不支持「${t}」，可用：general / photo / text`, "BAD_ENUM");
+    }
     opts.type = t === "photo" ? 0 : t === "text" ? 2 : 1;
     opts.scaleFactor = numberFlag(args.flags.scale, { flag: "--scale", min: 1, max: 4, integer: true, fallback: 2 });
   }
@@ -531,8 +561,27 @@ function toolOptions(name, args, image) {
   }
   if (name === "expand") {
     opts.to = args.flags.to || "";
+    if (opts.to && !TARGET_ASPECT[opts.to]) {
+      throw new UserError(`不支持的目标画幅：${opts.to}（可用：${Object.keys(TARGET_ASPECT).join(" / ")}）`, "BAD_RATIO");
+    }
     for (const edge of ["left", "right", "top", "bottom"]) {
       if (args.flags[edge] !== undefined) opts[edge] = args.flags[edge];
+    }
+  }
+  if (name === "translate") {
+    // 语言在解析参数时就校验：以前要等上传完、建完任务才由服务端拒绝
+    for (const [flag, key] of [["from", "source"], ["to", "target"]]) {
+      const value = args.flags[flag];
+      if (value === undefined || value === "") continue;
+      const upper = String(value).trim().toUpperCase();
+      // 表里 auto 是小写，比较必须忽略大小写
+      if (!TRANSLATE_LANGS.some((lang) => lang.toUpperCase() === upper)) {
+        throw new UserError(`不支持的${flag === "from" ? "源" : "目标"}语言：${value}（可用：${TRANSLATE_LANGS.join(" / ")}）`, "BAD_LANG");
+      }
+      if (upper === "AUTO" && flag === "from") {
+        throw new UserError("服务端不支持自动识别源语言，请按图片实际语种传 --from（如 CHS / ENG）", "BAD_LANG");
+      }
+      opts[key] = upper;
     }
   }
   if (name === "bg") {
@@ -723,7 +772,14 @@ export function collectInputs(parts) {
     if (stat.isDirectory()) {
       for (const name of fs.readdirSync(part).sort()) {
         const abs = path.join(part, name);
-        if (fs.statSync(abs).isFile() && IMAGE_EXT.test(name)) push(abs);
+        // 断链符号链接 / OneDrive 占位文件 stat 会抛 ENOENT：跳过它，不要让整批失败
+        let isFile = false;
+        try {
+          isFile = fs.statSync(abs).isFile();
+        } catch {
+          isFile = false;
+        }
+        if (isFile && IMAGE_EXT.test(name)) push(abs);
       }
     } else {
       push(part);
@@ -774,7 +830,8 @@ async function cmdBatch(args) {
     force: Boolean(args.flags.force),
   });
   const remain = quota ? toolRemainOf(quota, name) : undefined;
-  if (remain !== undefined && inputs.length > remain && !args.flags.force) {
+  // 实测不扣次数的工具（格式转换/去水印/扩图）不能被批量的额度闸门拦住
+  if (!isFreeTool(name) && remain !== undefined && inputs.length > remain && !args.flags.force) {
     throw new UserError(
       `${tool.label} 待处理 ${inputs.length} 张，但只剩 ${remain} 次免费额度。\n` +
         `可以先跑前 ${remain} 张，或加 --force 继续（超出部分可能失败）`,
@@ -794,8 +851,18 @@ async function cmdBatch(args) {
       try {
         log(`${dim}${label} ${tool.label}…${reset}`);
         const out = await runToolOnce(client, name, file, args, { quiet: true });
-        results[index] = { file, ok: true, taskId: out.taskId, files: out.saved.map((d) => d.file), images: out.urls };
-        const line = `${green}✓${reset} ${label} → ${out.saved.map((d) => path.basename(d.file)).join(", ") || out.urls.length + " 张（未下载）"}`;
+        const downloadsFailed = out.downloadFailed || [];
+        // 生成成功但一张都没落盘，不能算成功：用户脚本会以为文件拿到了
+        const okFlag = downloadsFailed.length === 0 || out.saved.length > 0;
+        results[index] = {
+          file,
+          ok: okFlag,
+          taskId: out.taskId,
+          files: out.saved.map((d) => d.file),
+          images: out.urls,
+          downloadsFailed,
+        };
+        const line = `${okFlag ? green + "✓" : yellow + "!"}${reset} ${label} → ${out.saved.map((d) => path.basename(d.file)).join(", ") || out.urls.length + " 张（未下载）"}`;
         args.flags.json ? log(line) : say(line);
       } catch (err) {
         results[index] = { file, ok: false, error: err.message, code: err.code || null };
@@ -816,10 +883,12 @@ async function cmdBatch(args) {
   const ok = done.filter((r) => r.ok).length;
   const failed = done.length - ok;
   const skipped = inputs.length - done.length;
+  const downloadsFailed = done.flatMap((r) => r.downloadsFailed || []);
 
   if (args.flags.json) {
-    json({ tool: name, total: inputs.length, ok, failed, skipped, results: done });
-    return failed || skipped ? 1 : 0;
+    json({ tool: name, total: inputs.length, ok, failed, skipped, downloadsFailed, results: done });
+    if (failed || skipped) return 1;
+    return downloadsFailed.length ? 7 : 0;
   }
 
   say(
@@ -828,7 +897,13 @@ async function cmdBatch(args) {
   );
   for (const r of done.filter((x) => !x.ok)) say(`  ${dim}${r.file}${reset}`);
   if (ok) await quotaAfterRun(client, { kind: "tool", key: name, label: tool.label, before: quota });
-  return failed || skipped ? 1 : 0;
+  if (failed || skipped) return 1;
+  if (downloadsFailed.length) {
+    say(`${yellow}! ${downloadsFailed.length} 张下载失败（额度已消耗），可用下面的 URL 手动重取：${reset}`);
+    for (const f of downloadsFailed.slice(0, 10)) say(`  ${f.url} ${dim}(${f.error})${reset}`);
+    return 7;
+  }
+  return 0;
 }
 
 /**
@@ -919,8 +994,12 @@ async function cmdGenBatch(args) {
   const inputs = precheckImages(collectInputs(parts));
   if (!inputs.length) throw new UserError("没有找到可处理的图片", "NO_INPUT");
 
-  const promptFileLines = args.flags["prompt-file"]
-    ? fs.readFileSync(args.flags["prompt-file"], "utf8").split("\n").map((x) => x.trim()).filter(Boolean)
+  const promptFilePath = args.flags["prompt-file"];
+  if (promptFilePath && !fs.existsSync(promptFilePath)) {
+    throw new UserError(`提示词文件不存在：${promptFilePath}`, "NO_FILE");
+  }
+  const promptFileLines = promptFilePath
+    ? fs.readFileSync(promptFilePath, "utf8").split("\n").map((x) => x.trim()).filter(Boolean)
     : null;
   const prompts = resolveBatchPrompts(inputs.length, {
     single: args.flags.prompt || args.flags.p,
@@ -976,13 +1055,17 @@ async function cmdGenBatch(args) {
           timeoutMs,
           download: !args.flags["no-download"],
         });
+        const downloadsFailed = out.downloadFailed || [];
+        // 只在「未要求下载」时允许没有文件；要求下载却一张都没落盘，就是失败
+        const wantsDownload = !args.flags["no-download"];
+        const okFlag = wantsDownload ? out.saved.length > 0 : out.saved.length > 0 || out.urls.length > 0;
         results[index] = {
           file: image,
-          ok: out.saved.length > 0 || out.urls.length > 0,
+          ok: okFlag,
           urls: out.urls,
           files: out.saved.map((d) => d.file),
           errors: out.errors,
-          downloadsFailed: out.downloadFailed,
+          downloadsFailed,
         };
         const line = `${green}✓${reset} ${label} → ${out.saved.map((d) => path.basename(d.file)).join(", ") || `${out.urls.length} 张（未下载）`}`;
         args.flags.json ? log(line) : say(line);
@@ -1004,9 +1087,21 @@ async function cmdGenBatch(args) {
   const ok = done.filter((r) => r.ok).length;
   const failed = done.length - ok;
   const skipped = inputs.length - done.length;
+  const downloadsFailed = done.flatMap((r) => r.downloadsFailed || []);
   if (args.flags.json) {
-    json({ tool: "gen", conversationId, model: model.key, total: inputs.length, ok, failed, skipped, results: done });
-    return failed || skipped ? 1 : 0;
+    json({
+      tool: "gen",
+      conversationId,
+      model: model.key,
+      total: inputs.length,
+      ok,
+      failed,
+      skipped,
+      downloadsFailed,
+      results: done,
+    });
+    if (failed || skipped) return 1;
+    return downloadsFailed.length ? 7 : 0;
   }
   say(
     `\n${ok === inputs.length ? green : yellow}完成 ${ok}/${inputs.length}${reset}` +
@@ -1015,12 +1110,22 @@ async function cmdGenBatch(args) {
   );
   for (const r of done.filter((x) => !x.ok)) say(`  ${dim}${r.file}${reset}`);
   if (ok) await quotaAfterRun(client, { kind: "model", key: model.key, label: model.key, before: quota });
-  return failed || skipped ? 1 : 0;
+  if (failed || skipped) return 1;
+  if (downloadsFailed.length) {
+    say(`${yellow}! ${downloadsFailed.length} 张下载失败（额度已消耗），可用下面的 URL 手动重取：${reset}`);
+    for (const f of downloadsFailed.slice(0, 10)) say(`  ${f.url} ${dim}(${f.error})${reset}`);
+    return 7;
+  }
+  return 0;
 }
 
 async function cmdGen(args) {
   let prompt = args._[1] || args.flags.prompt || "";
-  if (args.flags["prompt-file"]) prompt = fs.readFileSync(args.flags["prompt-file"], "utf8").trim();
+  if (args.flags["prompt-file"]) {
+    const pf = args.flags["prompt-file"];
+    if (!fs.existsSync(pf)) throw new UserError(`提示词文件不存在：${pf}`, "NO_FILE");
+    prompt = fs.readFileSync(pf, "utf8").trim();
+  }
   else if (!prompt && !process.stdin.isTTY) prompt = await readStdin();
   if (!prompt) throw new UserError('缺少提示词。用法：pwish gen "一张白底商品图，简约风格" -i ./product.jpg');
 
@@ -1035,6 +1140,10 @@ async function cmdGen(args) {
   });
   const count = parseImageCount(args.flags.n);
   const images = [].concat(args.flags.image || []);
+  for (const img of images) {
+    if (!fs.existsSync(img)) throw new UserError(`参考图不存在：${img}`, "NO_FILE");
+  }
+  if (images.length) precheckImages(images);
   const outDir = args.flags.out || args.flags.o || loadConfig().outDir;
   const timeoutMs = timeoutMsOf(args, 300);
   const client = clientFromConfig(args.flags);
@@ -1175,6 +1284,13 @@ async function cmdSuite(args) {
   });
   const ratio = args.flags.ratio || args.flags.r || "1:1";
   const pattern = (args.flags.mode || "economy").toLowerCase();
+  // 以前不校验：非法值直送服务端，等到扣完额度才失败
+  if (!["economy", "stable"].includes(pattern)) throw new UserError("--mode 只能是 economy 或 stable");
+  if (!RATIOS.includes(ratio)) throw new UserError(`--ratio 不支持 ${ratio}，可用：${RATIOS.join(", ")}`);
+  for (const img of images) {
+    if (!fs.existsSync(img)) throw new UserError(`商品图不存在：${img}`, "NO_FILE");
+  }
+  precheckImages(images);
   const outDir = args.flags.out || args.flags.o || loadConfig().outDir;
   const timeoutMs = timeoutMsOf(args, 900);
   const client = clientFromConfig(args.flags);
@@ -1313,6 +1429,12 @@ async function cmdDetail(args) {
   });
   const ratio = args.flags.ratio || args.flags.r || "1:1";
   const pattern = (args.flags.mode || "economy").toLowerCase();
+  if (!["economy", "stable"].includes(pattern)) throw new UserError("--mode 只能是 economy 或 stable");
+  if (!RATIOS.includes(ratio)) throw new UserError(`--ratio 不支持 ${ratio}，可用：${RATIOS.join(", ")}`);
+  for (const img of images) {
+    if (!fs.existsSync(img)) throw new UserError(`商品图不存在：${img}`, "NO_FILE");
+  }
+  precheckImages(images);
   const outDir = args.flags.out || args.flags.o || loadConfig().outDir;
   const timeoutMs = timeoutMsOf(args, 900);
   const client = clientFromConfig(args.flags);
@@ -1535,7 +1657,8 @@ async function cmdDownload(args) {
     try {
       const saved = await downloadWithRetry(url, outDir, `${stamp}-${i + 1}`, ".png");
       files.push(saved.file);
-      say(saved.file);
+      // --json 时路径已经在 files 字段里，再打印会污染 stdout
+      if (!args.flags.json) say(saved.file);
     } catch (err) {
       failed.push({ url, error: err.message });
     }
@@ -1595,8 +1718,10 @@ function cmdLogout() {
   return 0;
 }
 
-export function help() {
-  say(`pwish — 佐糖 AI 设计师命令行工具（picwish.cn/ai-design-create）
+export function help({ stream = "stdout" } = {}) {
+  // 未知命令时 help 走 stderr：stdout 要保持可管道化（--json 时更是只能有一份 JSON）
+  const write = stream === "stderr" ? log : say;
+  write(`pwish — 佐糖 AI 设计师命令行工具（picwish.cn/ai-design-create）
 
 ${cyan}登录
   pwish login                    打开本机登录页（微信扫码 / 账号密码）
@@ -1678,7 +1803,7 @@ export async function main(argv) {
     say(`pwish ${require("../package.json").version}`);
     return 0;
   }
-  if (args.flags.help || cmd === "help" || cmd === "--help") return help();
+  if (args.flags.help || args.flags.h || cmd === "help" || cmd === "--help" || cmd === "-h") return help();
 
   switch (cmd) {
     case "login":
@@ -1739,8 +1864,13 @@ export async function main(argv) {
     case "collage":
       return cmdPlanned(cmd, args);
     default:
-      log(`未知命令：${cmd}\n`);
-      help();
+      if (args.flags.json) {
+        json({ error: { code: "UNKNOWN_COMMAND", message: `未知命令：${cmd}`, hint: "pwish help" } });
+        return 2;
+      }
+      log(`未知命令：${cmd}（用 pwish help 查看支持的命令）`);
+      // help 是给人看的，走 stderr，避免污染可管道化的 stdout
+      help({ stream: "stderr" });
       return 2;
   }
 }

@@ -1,10 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "../src/args.js";
+
+/** 跑真实 CLI 的测试必须隔离：否则会读写真实 ~/.config/pwish，还可能触发 npm 全局安装。 */
+function isolatedEnv() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-cli-"));
+  return {
+    ...process.env,
+    HOME: dir,
+    PWISH_CONFIG_DIR: path.join(dir, "config"),
+    PWISH_NO_AUTO_UPGRADE: "1",
+    CI: "",
+  };
+}
 
 test("位置参数与长选项", () => {
   const a = parseArgs(["gen", "白底商品图", "--model", "gemini-3", "--ratio=1:1", "--json"]);
@@ -31,16 +44,17 @@ test("缺少值时抛 UserError", () => {
   assert.throws(() => parseArgs(["gen", "-i", "--json"]), /需要一个值/);
 });
 
-test("负数值需要显式内联写法，避免被误判为选项", () => {
-  // `-n -1` 会被当作「缺少值」而报错——数量为负本就无意义，这是期望行为
-  assert.throws(() => parseArgs(["gen", "-n", "-1"]), /需要一个值/);
-  // 真正需要负值时用 `--key=value`
+test("负数值按值处理，真正的选项才报缺少值", () => {
+  // 负数、以破折号开头的文案都应该能作为值传进来（以前一律当选项，报「需要一个值」）
+  assert.equal(parseArgs(["expand", "--left", "-0.2"]).flags.left, "-0.2");
   assert.equal(parseArgs(["gen", "--n=-1"]).flags.n, "-1");
+  // 但真正的长选项仍然算「忘了给值」
+  assert.throws(() => parseArgs(["gen", "--selling", "--json"]), /需要一个值/);
 });
 
 test("CLI --version 输出版本号", () => {
   const bin = fileURLToPath(new URL("../bin/pwish.js", import.meta.url));
-  const r = spawnSync(process.execPath, [bin, "--version"], { encoding: "utf8", env: { ...process.env, PWISH_NO_AUTO_UPGRADE: "1" } });
+  const r = spawnSync(process.execPath, [bin, "--version"], { encoding: "utf8", env: isolatedEnv() });
   assert.equal(r.status, 0);
   assert.match(r.stdout.trim(), /^pwish \d+\.\d+\.\d+$/);
 });
@@ -60,7 +74,10 @@ test("CLI skill --install 复制内置 skill 到指定目录", async () => {
 
   const bin = fileURLToPath(new URL("../bin/pwish.js", import.meta.url));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pwish-skill-"));
-  const r = spawnSync(process.execPath, [bin, "skill", "--install", "--dir", dir], { encoding: "utf8" });
+  const r = spawnSync(process.execPath, [bin, "skill", "--install", "--dir", dir], {
+    encoding: "utf8",
+    env: isolatedEnv(),
+  });
   assert.equal(r.status, 0);
   const installed = fs.readFileSync(path.join(dir, "pwish", "SKILL.md"), "utf8");
   assert.match(installed, /^---\nname: pwish/m);
@@ -97,11 +114,11 @@ test("CLI 图片工具缺少必填参数时给出明确提示", async () => {
   const img = path.join(dir, "dummy.png");
   fs.writeFileSync(img, "dummy");
 
-  const bg = spawnSync(process.execPath, [bin, "bg", img], { encoding: "utf8" });
+  const bg = spawnSync(process.execPath, [bin, "bg", img], { encoding: "utf8", env: isolatedEnv() });
   assert.notEqual(bg.status, 0);
   assert.match(bg.stdout + bg.stderr, /--prompt/);
 
-  const erase = spawnSync(process.execPath, [bin, "erase", img], { encoding: "utf8" });
+  const erase = spawnSync(process.execPath, [bin, "erase", img], { encoding: "utf8", env: isolatedEnv() });
   assert.notEqual(erase.status, 0);
   assert.match(erase.stdout + erase.stderr, /--mask/);
 

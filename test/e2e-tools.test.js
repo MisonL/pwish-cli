@@ -290,7 +290,7 @@ test("translate 拒绝 auto 源语言：本地拦下、零请求", async (t) => 
     capture(() => main(["translate", a, "--from", "auto", "--to", "ENG", "-o", outDir])),
   );
 
-  assert.equal(res.code, 1);
+  assert.equal(res.code, 2, "参数错误按输入错误退出（以前是 1，混成任务失败）");
   assert.match(res.out, /不支持自动识别源语言/);
   // 额度预检会查一次 free-counts，除此之外不应上传或建任务
   const wasteful = api.calls.filter((c) => /authorizations\/oss|image-translate/.test(c.url));

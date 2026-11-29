@@ -44,3 +44,5 @@ jobs:
         run: npm test
         env:
           PWISH_NO_AUTO_UPGRADE: "1"
+      - name: 包体积
+        run: npm run pack:size

@@ -17,6 +17,36 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const pkg = require("../package.json");
 
+/** 子进程环境：剔除 pwish 自己的变量（尤其是 PWISH_TOKEN）。 */
+export function childEnv(env = process.env) {
+  const out = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (k.startsWith("PWISH_")) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * 是否应该自动升级。
+ *
+ * npx / 项目内 node_modules 运行、以及被钉住版本安装的情况都不该被静默「升级」——
+ * 用户可能只是想临时试一次，或刻意锁定版本。
+ */
+export function isGlobalInstall(url = import.meta.url) {
+  return String(url).includes("node_modules/pwish-cli/") || String(url).includes("node_modules\\pwish-cli\\");
+}
+
+export function shouldAutoUpgrade(env = process.env, { installedGlobally = isGlobalInstall() } = {}) {
+  if (env.CI || env.PWISH_NO_AUTO_UPGRADE) return false;
+  if (env.PWISH_ALLOW_LOCAL_UPGRADE === "1") return true;
+  const agent = String(env.npm_config_user_agent || "");
+  if (/\bnpx\b/.test(agent)) return false;
+  if (env.npm_execpath && /node_modules\/npm\/bin\/npx/.test(env.npm_execpath)) return false;
+  // 只有全局安装才升级：npx、项目内 node_modules、开发仓库都不该被静默改掉
+  return installedGlobally;
+}
+
 /** Windows 上 npm 是 `npm.cmd`，直接 spawn("npm") 会 ENOENT。 */
 export function npmCommand(platform = process.platform) {
   return platform === "win32" ? "npm.cmd" : "npm";
@@ -87,8 +117,10 @@ function installDetached(version) {
       const child = spawn(npmCommand(), ["install", "-g", `pwish-cli@${version}`], {
         detached: true,
         stdio: "ignore",
-        env: process.env,
+        // 不要把 PWISH_TOKEN 之类的凭据交给「从网络拉包并执行安装脚本」的子进程
+        env: childEnv(),
         windowsHide: true, // Windows 上不要弹出黑色控制台窗口
+        shell: process.platform === "win32", // npm 是 npm.cmd，Node 直接 spawn .cmd 会 EINVAL
       });
       child.once("spawn", () => done(true));
       child.once("error", () => done(false));
@@ -109,9 +141,10 @@ export async function runUpgradeCheck({
   env = process.env,
   fetchImpl = globalThis.fetch,
   install = installDetached,
+  installedGlobally,
 } = {}) {
-  // 显式关闭、CI、或不知道当前是否全局安装时都不折腾
-  if (env.PWISH_NO_AUTO_UPGRADE || env.CI) return { checked: false };
+  // 显式关闭、CI、npx/本地运行、钉版本安装时都不折腾
+  if (!shouldAutoUpgrade(env, { installedGlobally })) return { checked: false };
 
   const cache = readCache(cacheFile);
   const okFresh = typeof cache.checkedAt === "number" && now - cache.checkedAt < CHECK_TTL_MS;

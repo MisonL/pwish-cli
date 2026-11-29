@@ -7,11 +7,14 @@ const VALUE_FLAGS = new Set([
   "country", "lang", "scenes", "prompt-file", "limit", "page", "port", "dir",
   "prompt", "p", "mask", "strength", "scale", "type", "to", "from", "left", "right", "top", "bottom",
   "concurrency",
+  // 预留功能（video/shadow/collage）的用法里出现的参数：解析层必须先认，
+  // 才能走到「尚未实现」的退出码 4，而不是报「未知选项」的 2
+  "color", "layout", "duration", "aspect",
 ]);
 
 /** 纯开关（不需要值）。 */
 const BOOLEAN_FLAGS = new Set([
-  "json", "no-download", "help", "no-plan", "all",
+  "json", "no-download", "help", "h", "no-plan", "all",
   "no-open", "version", "v", "skill", "install", "print", "showpath", "force", "quiet", "dry-run",
 ]);
 
@@ -56,8 +59,14 @@ export function parseArgs(argv) {
   const takeValue = (key, inlineValue, idx) => {
     if (inlineValue !== undefined) return { value: inlineValue, consumed: 0 };
     const next = argv[idx + 1];
-    if (next === undefined || (next.startsWith("-") && next !== "-")) {
+    if (next === undefined) {
       throw new UserError(`--${key} 需要一个值`);
+    }
+    // 以 - 开头也可能是值（负数外扩比例、以破折号开头的文案）；
+    // 只有像 --foo 这种「长选项」才认为用户忘了给值
+    const looksLikeOption = /^--?[a-zA-Z][\w-]*$/.test(next) && !/^-?\d/.test(next);
+    if (looksLikeOption && next !== "-") {
+      throw new UserError(`--${key} 需要一个值（如果值本身以 - 开头，用 --${key}=值）`);
     }
     return { value: next, consumed: 1 };
   };

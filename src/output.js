@@ -2,12 +2,16 @@
 
 // 颜色策略：NO_COLOR 一律关（de facto 标准）；FORCE_COLOR 强制开（CI 里看日志）；
 // 默认看 stdout 是不是终端，管道/重定向时不出转义码。
-const colorEnv = process.env.NO_COLOR ? "never" : process.env.FORCE_COLOR ? "always" : "auto";
+// FORCE_COLOR=0 是字符串真值：直接当布尔用会「设置 0 反而强制彩色」，必须先解析
+const forceColor = process.env.FORCE_COLOR;
+const forceOn = forceColor !== undefined && forceColor !== "" && forceColor !== "0" && forceColor.toLowerCase() !== "false";
+const colorEnv = process.env.NO_COLOR ? "never" : forceOn ? "always" : "auto";
 const tty = colorEnv === "always" || (colorEnv === "auto" && Boolean(process.stdout.isTTY));
 
 /** 着色前缀（非 TTY 时为空字符串，保证管道输出干净）。 */
 export const cyan = tty ? "\u001b[36m" : "";
 export const green = tty ? "\u001b[32m" : "";
+export const red = tty ? "\u001b[31m" : "";
 export const yellow = tty ? "\u001b[33m" : "";
 export const dim = tty ? "\u001b[2m" : "";
 export const reset = tty ? "\u001b[0m" : "";

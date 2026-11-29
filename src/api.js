@@ -35,6 +35,16 @@ export class ApiError extends Error {
   }
 }
 
+/** 幂等 GET 可重试的错误：网络抖动、网关 5xx、限流 429。 */
+export function isRetryable(err) {
+  if (!err) return false;
+  if (err.code === "NETWORK_ERROR") return true;
+  // 关键：网关错误页通常是 HTML，此时 err.payload 为空，HTTP 码在 err.status 上
+  const status = Number(err.status ?? 0);
+  if ([429, 500, 502, 503, 504].includes(status)) return true;
+  return err.code === "BAD_RESPONSE" && Number(err.status ?? 0) >= 500;
+}
+
 export function createClient(overrides = {}) {
   const cfg = { ...loadConfig(), ...overrides };
   const token = resolveToken(cfg);
@@ -51,16 +61,20 @@ export function createClient(overrides = {}) {
    * POST 会建任务/扣额度，绝不重试，避免重复扣费。
    */
   async function request(path, { method = "GET", body, query, timeout = 60_000, baseOverride, retries } = {}) {
-    const attempts = retries ?? (method === "GET" ? 2 : 0);
+    // 重试次数：GET 默认 1 次重试（共 2 次尝试）。之前默认 2 意味着 3 次 × 60s，
+    // 服务端「连上但不回包」时只读命令会静默挂 180s。
+    const maxRetries = retries ?? (method === "GET" ? 1 : 0);
     for (let attempt = 0; ; attempt += 1) {
       try {
         return await send(path, { method, body, query, timeout, baseOverride });
       } catch (err) {
-        // GET 是幂等的：网络抖动与 502/503/504 都可以重试；POST 一律不重试，避免重复建任务/扣额度
-        const transientStatus = method === "GET" && [502, 503, 504].includes(Number(err.payload?.status ?? 0));
-        const retryable = (err.code === "NETWORK_ERROR" || transientStatus) && attempt < attempts;
+        const retryable =
+          method === "GET" && isRetryable(err) && attempt < maxRetries;
         if (!retryable) throw err;
-        await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+        // 重试前给一行提示，避免用户以为命令卡死
+        const wait = 400 * (attempt + 1);
+        process.stderr.write(`…重试（${err.code === "NETWORK_ERROR" ? err.message.slice(0, 40) : `HTTP ${err.status}`}）\n`);
+        await new Promise((r) => setTimeout(r, wait));
       }
     }
   }
@@ -107,10 +121,18 @@ export function createClient(overrides = {}) {
         code: "BAD_RESPONSE",
       });
     }
+    // 字面量 null / 数组 / 标量都不是合法业务体，提前拦下，避免后续 json.status 抛 TypeError
+    if (!json || typeof json !== "object" || Array.isArray(json)) {
+      throw new ApiError(`响应格式异常（HTTP ${res.status}）：${String(text).slice(0, 120)}`, {
+        status: res.status,
+        code: "BAD_RESPONSE",
+      });
+    }
 
     // HTTP 层失败不能被 body 里的 status:200 掩盖（例如网关回 401 带业务体）
     const status = res.status >= 400 ? res.status : Number(json.status ?? res.status);
-    if (status !== 200) {
+    const okStatus = Number.isFinite(status) && status >= 200 && status < 300;
+    if (!okStatus) {
       const { message, code } = describeApiError(status, json);
       throw new ApiError(message, { status: res.status, code, payload: json });
     }

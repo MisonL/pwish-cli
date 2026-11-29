@@ -5,6 +5,80 @@
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-11-29
+
+13 个审查者（8 个独立 agent + 5 个 Orca codex worker）对源码、测试、打包、契约、真实运行、
+认证安全、网络容错、跨平台做了全维度审查；以下按影响排序，全部有实测或代码行依据。
+
+### Fixed — 会丢数据 / 谎报成功
+
+- **同一秒内的同名结果会互相覆盖**：时间戳只到秒，批量里两个目录都叫 `1.png` 时后一次直接冲掉前一次。
+  时间戳加毫秒，且落盘遇到同名自动追加 `-1`/`-2`（`uniquePath`），绝不静默覆盖
+- **批量把「下载失败」当成功**：`batch <工具>` 无条件 `ok: true`，`batch gen` 用 `urls.length > 0` 判成功——
+  CDN 全部失败时退出码 0、磁盘 0 个文件、输出一片 ✓。现在要求真有文件落盘，否则返回 **7** 并打印可手动重取的 URL
+- **批量轮询零容错**：`waitForTasks` 一次网关抖动就抛错，已完成的结果和 task_id 一起丢失。
+  现在连续 5 次失败才放弃，且把 `taskIds` 挂在错误上提示用 `pwish task <id>` 找回
+- **GET 重试形同虚设**：判的是 `err.payload.status`（响应体），而网关 502/503 通常回 HTML、没有 body，
+  于是**一次都不重试**。改判 `err.status`，并把 429/5xx 纳入可重试；GET 重试次数 2 → 1
+  （以前「连上但不回包」会让只读命令静默挂 180s）
+- **任务终态只认 `state<0`**：`15021`（已过期）/`15500`（不存在）是正数，会被当成「还在跑」而轮询到超时，
+  用户看到的是「等待超时」而不是「任务已过期」。现在有明确的终态文案
+- **完成判据两处不一致**：`pollTask` 只认 `progress=100`，可能早于结果 URL 落库，上层报「未返回图片」。
+  两条路径统一为 `state===1 || (progress===100 && 有结果)`
+
+### Fixed — 额度与参数
+
+- **抠图/变清晰的「剩余」永远是满额**：用了 `*_login_num`（登录赠送**总额**，常量），真实消耗在
+  `*_used_free_num`。改为 `总额 - 已用`（抠图 10-4=6、变清晰 100-4=96）
+- **批量拦免费工具**：`batch convert` 在计数为 0 时报 `QUOTA_EXCEEDED`，而单图 `convert` 正常。
+  批量闸门现在与 `preflight` 一致，跳过不扣次数的工具
+- **`--dry-run` 文本与 JSON 自相矛盾**：文本用 `steps > remain` 报「额度不够、会被拦下」，
+  JSON 却是 `enough: true`。统一按实际 `cost` 判断
+- **参数错误被当成任务失败（退出码 1）**：非法模型、非法语言/画幅/`--type`（此前还会**静默降级**）、
+  `--prompt-file` 不存在、`gen/suite/detail` 的 `-i` 不存在——现在都是 `UserError` → **2**，
+  且 `gen/suite/detail` 补上了上传前体检（0 字节 / 坏文件）
+- **预留命令按 help 用法执行反而退出 2**：`shadow --color`、`collage --layout` 被当未知选项。
+  `color/layout/duration/aspect` 已加入解析表，现在正确返回 **4**
+- **未知命令 `--json` 往 stdout 打 69 行 help**：改为输出 `{error:{code:"UNKNOWN_COMMAND"}}`，help 走 stderr
+- **`download --json` 先打印文件路径再打 JSON**：JSON 模式下不再单独打印路径
+- **`--json` 下出错时 stdout 是空的**：现在统一输出 `{"error":{"code","message"}}`，退出码不变
+- `quota` 文本表漏掉 `text2img`（JSON 里有、表里没有）；`models` 的清晰度文案缺 `4K`（校验却接受）
+- 预检推荐的「还有额度的模型」可能是 CLI 未接入的 key（如 `jimeng-5-flash`），点进去又被拒；
+  现在只推荐 `MODELS` 里真实支持的
+- 算粒字段是字符串时会拼成 `"5"+"0"` 显示「算粒 50」→ 统一 `Number()`
+
+### Fixed — 安全
+
+- **畸形 `Host` 头能打死登录进程**：`new URL` 在 try 之外抛 `TypeError`，async handler 逃逸成
+  unhandledRejection（实测复现），现在 URL 解析进 try + `clientError` 兜底
+- **登录页 `state` 不是一次性**：兑换成功后立即作废（README/横幅原本宣称一次性）
+- **跨站请求未校验**：所有 POST 现在要求 `Origin` 同源 + `Content-Type: application/json`
+- **空 UA 绕过**：首个无 UA 请求会把绑定置空，之后谁都能过；现在空 UA 不算凭据，
+  且 `/authorize` 首次设定后不可改写
+- 登录页补 `Referrer-Policy: no-referrer` / `X-Frame-Options: DENY` / `X-Content-Type-Options: nosniff`
+- **下载地址可被 302 带到任意主机**：白名单只校验首跳。改为 `redirect: "manual"`，每跳重新校验
+- **升级子进程拿到 `PWISH_TOKEN`**：环境变量过滤后再交给「从网络装包并执行安装脚本」的进程
+
+### Fixed — 打包 / 工程化
+
+- **源码以 `0600` 打进 npm 包**：`sudo npm i -g` 后普通用户读不到文件、直接跑不起来。
+  统一 `644`（`bin` 保持 `755`），并在自检里断言
+- **Windows 上自动升级永不生效**：`spawn("npm.cmd")` 未加 `shell`，Node ≥20.12 会 EINVAL；
+  `scripts/pack-size.js` 同样问题，且 CI 的 windows 任务恰好没跑它。两处都修，pack:size 进 Windows 门禁
+- **npx / 非全局安装也会被静默升级成全局包**：新增 `shouldAutoUpgrade()`，只在确认全局安装时升级
+- 新增 `scripts/check-version.js`：package.json / CHANGELOG / engines 一致性，纳入 `npm run check`
+- `release` 脚本与 `npm version` 都会打 tag，互相冲突 → `release` 只做 verify，tag 交给 `npm version`
+- `pwish skill --install` 会静默覆盖用户改过的 SKILL.md → 现在要求 `--force`，并备份 `.bak`
+- `bin/pwish.js` 的错误与升级提示硬编码 ANSI，`NO_COLOR` / 管道重定向无效 → 统一走 `output.js`；
+  `FORCE_COLOR=0` 不再被当成「强制开色」
+
+### Tests
+
+- 234 → **241**：HTML 502 重试、`null` 响应体、同秒覆盖、`uniquePath`、302 跳转到白名单外、
+  npx 不升级、升级子进程无凭据、免费工具批量放行、`总额-已用`
+- 真实 CLI 子进程测试补上 `HOME`/`PWISH_CONFIG_DIR`/`PWISH_NO_AUTO_UPGRADE` 隔离，
+  不再读写开发者真实配置、也不再有触发 `npm i -g` 的可能
+
 ## [0.22.2] - 2026-11-29
 
 ### Fixed（逐工具核对 dry-run 预估 vs 实际扣减后暴露）

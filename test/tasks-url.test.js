@@ -102,3 +102,45 @@ test("downloadImage 对超长文件名保留时间戳后缀，避免两次运行
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("uniquePath 遇到同名追加序号，不覆盖已有结果", async () => {
+  const { uniquePath } = await import("../src/tasks.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-uniq-"));
+  try {
+    const first = path.join(dir, "a.png");
+    fs.writeFileSync(first, "1");
+    const second = uniquePath(first);
+    assert.equal(path.basename(second), "a-1.png");
+    fs.writeFileSync(second, "2");
+    assert.equal(path.basename(uniquePath(first)), "a-2.png");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("结果地址 302 到非白名单主机时拒绝（不自动跟随重定向）", async () => {
+  const { downloadImage } = await import("../src/tasks.js");
+  const { setFetch, resetFetch } = await import("../src/net.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-redir-"));
+  const seen = [];
+  setFetch(async (url) => {
+    seen.push(String(url));
+    return {
+      status: 302,
+      ok: false,
+      headers: { get: (k) => (k.toLowerCase() === "location" ? "http://127.0.0.1:8080/steal.png" : null) },
+      text: async () => "",
+      arrayBuffer: async () => new ArrayBuffer(0),
+    };
+  });
+  try {
+    await assert.rejects(
+      () => downloadImage("https://picwishsz.oss-cn-shenzhen.aliyuncs.com/pub/a.png", dir, "x", ".png"),
+      /只允许|白名单|不允许/,
+    );
+    assert.equal(seen.length, 1, "不该真的去请求内网地址");
+  } finally {
+    resetFetch();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

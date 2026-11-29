@@ -34,6 +34,7 @@ test("24 小时内不重复请求 registry", async (t) => {
     current: "0.20.10",
     cacheFile,
     env: {},
+    installedGlobally: true,
     fetchImpl: fetchReturning("9.9.9", calls),
     install: () => assert.fail("不该重复安装同一版本"),
   });
@@ -48,6 +49,7 @@ test("发现新版本时后台安装，并提示「下次运行生效」", async
     current: "0.20.10",
     cacheFile,
     env: {},
+    installedGlobally: true,
     fetchImpl: fetchReturning("0.21.0"),
     install: (v) => installed.push(v),
   });
@@ -65,6 +67,7 @@ test("同一版本试过就不再重复安装，也不再刷提示", async (t) =
     current: "0.20.10",
     cacheFile,
     env: {},
+    installedGlobally: true,
     fetchImpl: fetchReturning("0.21.0"),
     install: () => assert.fail("同一版本不重复安装"),
   });
@@ -78,6 +81,7 @@ test("npm 不存在（安装起不来）时给出一次性手动升级提示，�
     current: "0.20.10",
     cacheFile,
     env: {},
+    installedGlobally: true,
     fetchImpl: fetchReturning("0.21.0"),
     install: async () => false,
   });
@@ -93,6 +97,7 @@ test("已是最新版本时什么也不做", async (t) => {
     current: "0.20.10",
     cacheFile,
     env: {},
+    installedGlobally: true,
     fetchImpl: fetchReturning("0.20.10"),
     install: () => assert.fail("不该安装"),
   });
@@ -106,6 +111,7 @@ test("registry 请求失败时静默，并记录 failedAt 供 1 小时后重试"
     current: "0.20.10",
     cacheFile,
     env: {},
+    installedGlobally: true,
     fetchImpl: async () => {
       throw new Error("offline");
     },
@@ -195,4 +201,19 @@ test("默认缓存路径用 os.homedir()，不依赖 HOME 环境变量（Windows
     if (savedDir !== undefined) process.env.PWISH_CONFIG_DIR = savedDir;
     else delete process.env.PWISH_CONFIG_DIR;
   }
+});
+
+test("npx 临时运行不触发全局升级", async () => {
+  const { shouldAutoUpgrade } = await import("../src/upgrade.js");
+  assert.equal(shouldAutoUpgrade({ npm_config_user_agent: "npm/10 npx/10 node/v22" }, { installedGlobally: true }), false);
+  assert.equal(shouldAutoUpgrade({}, { installedGlobally: true }), true);
+  assert.equal(shouldAutoUpgrade({}, { installedGlobally: false }), false, "非全局安装不该被静默升级");
+});
+
+test("升级子进程拿不到 PWISH_TOKEN", async () => {
+  const { childEnv } = await import("../src/upgrade.js");
+  const env = childEnv({ PATH: "/bin", PWISH_TOKEN: "v2,1,482,secret", PWISH_API_BASE: "http://x" });
+  assert.equal(env.PWISH_TOKEN, undefined, "凭据不能交给从网络装包并执行安装脚本的子进程");
+  assert.equal(env.PWISH_API_BASE, undefined);
+  assert.equal(env.PATH, "/bin");
 });

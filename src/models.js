@@ -1,3 +1,5 @@
+import { UserError } from "./config.js";
+
 /**
  * 模型表来自站点前端 modelTypes 模块（picwish 前端 modelTypes.32ILtW8x.js）。
  * payload 说明：
@@ -48,11 +50,11 @@ export function resolveModel(name) {
   if (!name) return { key: DEFAULT_MODEL, ...MODELS[DEFAULT_MODEL] };
   const raw = String(name).trim();
   if (UNSUPPORTED_MODELS[raw]) {
-    throw new Error(`${UNSUPPORTED_MODELS[raw]}（${raw}）站点可用，但 CLI 还没摸到它的 model_type，暂不支持`);
+    throw new UserError(`${UNSUPPORTED_MODELS[raw]}（${raw}）站点可用，但 CLI 还没摸到它的 model_type，暂不支持`, "UNSUPPORTED_MODEL");
   }
   const key = MODELS[raw] ? raw : MODEL_ALIASES[raw.toLowerCase()] || MODEL_ALIASES[raw];
   if (!key || !MODELS[key]) {
-    throw new Error(`未知模型：${name}。可用：${Object.keys(MODELS).join(", ")}`);
+    throw new UserError(`未知模型：${name}。可用：${Object.keys(MODELS).join(", ")}`, "BAD_MODEL");
   }
   return { key, ...MODELS[key] };
 }

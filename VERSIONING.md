@@ -17,9 +17,10 @@
 
 ## 发布流程
 
-1. **改代码**，确保 `npm run verify` 全绿（自检 + 格式 + 全部测试）。
-2. **更新 CHANGELOG.md**：把改动写入 `[Unreleased]` 之上的新版本段落，标注日期。
-3. **升版本号**：`npm version patch|minor|major`（会自动改 package.json 并打 git tag `vX.Y.Z`）。
+1. **改代码**，确保 `npm run verify` 全绿（自检 + 版本一致性 + 格式 + 全部测试 + 包体积）。
+2. **更新 CHANGELOG.md**：在 `[Unreleased]` 之下写新版本段落（`## [X.Y.Z] - YYYY-MM-DD`），标注日期。
+3. **升版本号**：`npm version patch|minor|major --no-git-tag-version`，再手动 `git tag -a vX.Y.Z`
+   （`npm version` 默认会自己打 tag，与发布脚本二选一，别两边都打）。
 4. **同步 skill 安装副本**（如本地有）：`cp -R skill/pwish ~/.agents/skills/pwish`。
 5. **推送**：`git push && git push --tags`。
 6. **发布**：`npm publish`（`prepublishOnly` 会自动再跑一遍 verify）。
@@ -29,7 +30,8 @@
 - 不要把 token、用户 ID、本机绝对路径（`/Users/...`、`C:\Users\...`）写进代码、测试或文档。
   测试用例里的 token 必须是明显占位符（如 `v2,10000001,482,deadbeef`）。
 - 不要在文档里描述接口获取方式的实现细节。
-- 不要跳过 `verify`；CI（Node 20 / 22）会重复该检查。
+- 不要跳过 `verify`；CI 会在 Ubuntu 上跑 Node 20 / 22 / 24，另有 windows-latest 任务跑同一套门禁。
+- 不要手动改 `package.json` 的版本却不写 CHANGELOG：`npm run check` 里的版本一致性检查会直接失败。
 
 ## 已发布版本
 

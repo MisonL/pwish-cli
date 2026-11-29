@@ -76,6 +76,17 @@ for (const file of files) {
   }
 }
 
+// 8. 打包进 npm 的文件不能是 owner-only：`sudo npm i -g` 后普通用户会读不到、直接跑不起来
+for (const file of [...files, "LICENSE", "README.md", "CHANGELOG.md", "VERSIONING.md"]) {
+  const abs = path.join(ROOT, file);
+  if (!fs.existsSync(abs)) continue;
+  const mode = fs.statSync(abs).mode & 0o777;
+  const ownerOnly = (mode & 0o044) === 0;
+  const isBin = file.startsWith("bin/");
+  if (ownerOnly) problems.push(`${file}: 权限 ${mode.toString(8)} 只有属主能读，打包后装给别人会读不到`);
+  if (isBin && (mode & 0o111) === 0) problems.push(`${file}: 可执行入口缺少执行位`);
+}
+
 if (problems.length) {
   console.error(`✗ 自检失败（${problems.length} 项）`);
   for (const p of problems) console.error(`  - ${p}`);

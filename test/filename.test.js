@@ -4,7 +4,7 @@ import { safeName, timestamp } from "../src/filename.js";
 
 test("timestamp 生成可跨平台的文件名片段", () => {
   const s = timestamp(new Date("2026-11-27T10:30:00.123Z"));
-  assert.equal(s, "2026-11-27T10-30-00");
+  assert.equal(s, "2026-11-27T10-30-00-123", "含毫秒：只到秒会让同一秒内的两次运行互相覆盖");
   assert.ok(!/[:.]/.test(s), "不能含冒号或点，Windows 会拒绝");
 });
 

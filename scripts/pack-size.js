@@ -4,11 +4,17 @@
  * 超过阈值直接失败，避免以后又把二进制资源加回 files。
  */
 import { spawnSync } from "node:child_process";
+import { npmCommand } from "../src/upgrade.js";
 
 const LIMIT_KB = Number(process.env.PWISH_PACK_LIMIT_KB || 300);
 
 // npm 把体积信息写到 stderr（npm notice ...），所以两路都要收
-const res = spawnSync("npm", ["pack", "--dry-run"], { encoding: "utf8" });
+// Windows 上 npm 是 npm.cmd：直接 spawn("npm") 会 ENOENT（和自动升级同一个坑）
+const res = spawnSync(npmCommand(), ["pack", "--dry-run"], { encoding: "utf8", shell: process.platform === "win32" });
+if (res.error) {
+  console.error(`✗ 无法执行 npm：${res.error.message}`);
+  process.exit(1);
+}
 if (res.status !== 0) {
   console.error(`✗ npm pack 失败：${res.stderr || res.error?.message || res.status}`);
   process.exit(1);

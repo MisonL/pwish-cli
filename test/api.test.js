@@ -43,7 +43,7 @@ test("GET 网络错误会重试，POST 不会重试", async () => {
     const client = createClient({ token: "v2,1,482,deadbeefdeadbeefdeadbeefdeadbeef", apiBase: "https://example.test" });
     await assert.rejects(() => client.request("image/conversations"), /网络请求失败/);
     const getCalls = calls.length;
-    assert.equal(getCalls, 3, "GET 默认 1 次 + 2 次重试");
+    assert.equal(getCalls, 2, "GET 默认 1 次 + 1 次重试（3 次 × 60s 会让只读命令静默挂 180s）");
 
     calls.length = 0;
     await assert.rejects(() => client.request("tasks/login/suite", { method: "POST", body: {} }), /网络请求失败/);
@@ -68,11 +68,48 @@ test("GET 遇到 502 会重试，POST 不会", async () => {
     const { createClient } = await import("../src/api.js");
     const client = createClient({ token: "v2,10000001,482,0123456789abcdef0123456789abcdef" });
     await assert.rejects(() => client.request("vips/all-free-counts"));
-    assert.equal(calls.length, 3, "GET 默认重试 2 次（共 3 次请求）");
+    assert.equal(calls.length, 2, "GET 默认重试 1 次（共 2 次请求）");
 
     calls.length = 0;
     await assert.rejects(() => client.request("tasks/login/scale", { method: "POST", body: {} }));
     assert.equal(calls.length, 1, "POST 不重试");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("网关 502 回 HTML 错误页时也会重试（真实故障形态）", async () => {
+  const { createClient, isRetryable } = await import("../src/api.js");
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    calls.push(1);
+    // 关键：HTML 错误页没有 JSON body，err.payload 为空，只能看 HTTP 状态
+    return { ok: false, status: 502, text: async () => "<html><body>502 Bad Gateway</body></html>" };
+  };
+  try {
+    const client = createClient({ token: "v2,1,482,deadbeefdeadbeefdeadbeefdeadbeef", apiBase: "https://example.test" });
+    await assert.rejects(() => client.request("vips/all-free-counts"), /响应不是 JSON/);
+    assert.equal(calls.length, 2, "HTML 502 也要重试一次");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.equal(isRetryable({ code: "BAD_RESPONSE", status: 503 }), true);
+  assert.equal(isRetryable({ code: "BAD_RESPONSE", status: 400 }), false);
+  assert.equal(isRetryable({ code: "NETWORK_ERROR" }), true);
+});
+
+test("响应体是字面量 null 时给出可读错误，而不是 TypeError", async () => {
+  const { createClient } = await import("../src/api.js");
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => "null" });
+  try {
+    const client = createClient({ token: "v2,1,482,deadbeefdeadbeefdeadbeefdeadbeef", apiBase: "https://example.test" });
+    await assert.rejects(() => client.request("vips/all-free-counts"), (err) => {
+      assert.equal(err.code, "BAD_RESPONSE");
+      assert.doesNotMatch(err.message, /TypeError|Cannot read/);
+      return true;
+    });
   } finally {
     globalThis.fetch = realFetch;
   }

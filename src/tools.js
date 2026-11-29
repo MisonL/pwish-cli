@@ -1,4 +1,6 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
+import { UserError } from "./config.js";
 import { netFetch } from "./net.js";
 import { assertImageBytes } from "./imagebytes.js";
 import os from "node:os";
@@ -77,7 +79,7 @@ export function upscale(client, { file, type = 1, scaleFactor = 2, timeoutMs = 3
   });
 }
 
-const TARGET_ASPECT = { "1:1": 1, "4:3": 4 / 3, "3:4": 3 / 4, "16:9": 16 / 9, "9:16": 9 / 16, "3:2": 3 / 2, "2:3": 2 / 3 };
+export const TARGET_ASPECT = { "1:1": 1, "4:3": 4 / 3, "3:4": 3 / 4, "16:9": 16 / 9, "9:16": 9 / 16, "3:2": 3 / 2, "2:3": 2 / 3 };
 
 /**
  * 按目标画幅算四边外扩比例（0-1，相对各自边长）。
@@ -85,7 +87,7 @@ const TARGET_ASPECT = { "1:1": 1, "4:3": 4 / 3, "3:4": 3 / 4, "16:9": 16 / 9, "9
  */
 export function expansionForTarget({ width, height, to }) {
   const target = TARGET_ASPECT[to];
-  if (!target) throw new Error(`不支持的目标画幅：${to}（可用：${Object.keys(TARGET_ASPECT).join(" / ")}）`);
+  if (!target) throw new UserError(`不支持的目标画幅：${to}（可用：${Object.keys(TARGET_ASPECT).join(" / ")}）`, "BAD_RATIO");
   const edges = { left: 0, right: 0, top: 0, bottom: 0 };
   if (!width || !height) return edges;
   const current = width / height;
@@ -114,7 +116,7 @@ export async function expandImage(client, { file, to, left, right, top, bottom, 
     Object.assign(edges, expansionForTarget({ width, height, to: String(to) }));
   }
   if (!edges.left && !edges.right && !edges.top && !edges.bottom) {
-    throw new Error("至少需要一边外扩：用 --to 16:9 或 --left 0.25 之类的比例");
+    throw new UserError("至少需要一边外扩：用 --to 16:9 或 --left 0.25 之类的比例", "BAD_RATIO");
   }
 
   const body = {
@@ -138,7 +140,7 @@ export async function expandImage(client, { file, to, left, right, top, bottom, 
 }
 
 /** 图片翻译语言码（站点码表）。注意：服务端不支持 source=auto，CLI 会本地拒绝。 */
-const TRANSLATE_LANGS = ["auto", "CHS", "CHT", "ENG", "JPN", "KOR", "FRA", "DEU", "ESP", "POR", "PTB", "ROM", "RUS", "VIN", "ARA", "THA"];
+export const TRANSLATE_LANGS = ["auto", "CHS", "CHT", "ENG", "JPN", "KOR", "FRA", "DEU", "ESP", "POR", "PTB", "ROM", "RUS", "VIN", "ARA", "THA"];
 
 /** 图片翻译：上传 → 建任务 → 轮询，结果在 data.images[].image。 */
 export async function translateImage(client, { file, from = "CHS", to = "ENG", timeoutMs = 600_000 } = {}) {
@@ -150,14 +152,14 @@ export async function translateImage(client, { file, from = "CHS", to = "ENG", t
   const target = norm(to);
   for (const [value, label] of [[source, "--from"], [target, "--to"]]) {
     if (!TRANSLATE_LANGS.includes(value)) {
-      throw new Error(`不支持的${label}语言：${value}（可用：${TRANSLATE_LANGS.join(" / ")}）`);
+      throw new UserError(`不支持的${label}语言：${value}（可用：${TRANSLATE_LANGS.join(" / ")}）`, "BAD_LANG");
     }
   }
   // 服务端对 auto 会直接返回 task failed（实测），本地拦掉，别白跑一次
   if (source === "auto") {
-    throw new Error("服务端不支持自动识别源语言，请按图片实际语种传 --from（如 CHS / ENG）");
+    throw new UserError("服务端不支持自动识别源语言，请按图片实际语种传 --from（如 CHS / ENG）", "BAD_LANG");
   }
-  if (source === target) throw new Error("源语言与目标语言相同，翻译没有意义");
+  if (source === target) throw new UserError("源语言与目标语言相同，翻译没有意义", "BAD_LANG");
 
   const up = await uploadFile(client, file, "pub/tasks/input/image_translate");
   const body = {
@@ -182,7 +184,7 @@ export async function translateImage(client, { file, from = "CHS", to = "ENG", t
 export async function restoreProduct(client, { images, size = "1:1", quality = "high", timeoutMs = 600_000 } = {}) {
   const list = [].concat(images || []).filter(Boolean);
   if (list.length !== 2) {
-    throw new Error(`商品还原需要正好 2 张图（服务端限制），当前给了 ${list.length} 张`);
+    throw new UserError(`商品还原需要正好 2 张图（服务端限制），当前给了 ${list.length} 张`, "BAD_INPUT_COUNT");
   }
   const uploaded = await uploadFiles(client, list);
   const body = {
@@ -226,7 +228,8 @@ export async function changeBackground(client, { file, prompt = "", timeoutMs = 
   const cutUrl = resultUrls(cut.data)[0];
   if (!cutUrl) throw new Error("抠图未返回透明底图片，无法换背景");
 
-  const tmp = path.join(os.tmpdir(), `pwish-cut-${process.pid}-${Date.now()}.png`);
+  // 随机名：并发 4 时 pid+毫秒可能撞名，撞名会让上传 memo 复用另一张图的 resource_id
+  const tmp = path.join(os.tmpdir(), `pwish-cut-${crypto.randomUUID()}.png`);
   try {
     const res = await netFetch(assertSafeUrl(cutUrl), { signal: AbortSignal.timeout(120_000) });
     if (!res.ok) throw new Error(`下载抠图结果失败 HTTP ${res.status}`);

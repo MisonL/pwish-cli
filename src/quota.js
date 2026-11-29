@@ -33,6 +33,10 @@ const MODEL_FIELDS = {
 };
 
 /** 设计任务 → 免费次数字段。 */
+// 与 models.js 的 MODELS 对齐：额度表里可能有 CLI 尚未接入的模型 key（如 jimeng-5-flash）
+import { MODELS as _MODELS } from "./models.js";
+const SUPPORTED_MODEL_KEYS = new Set(Object.keys(_MODELS));
+
 const DESIGN_FIELDS = {
   suite: ["llm_chat_suite"],
   detail: ["llm_chat_detail"],
@@ -128,8 +132,9 @@ export function summarizeQuota(data = {}) {
       remainedSeconds: vipDetail.remained_seconds || 0,
     },
     credits: {
-      free: data.free_point || 0,
-      allFree: data.all_free_point || 0,
+      // 接口有时给字符串：不归一的话 "5" + "0" 会拼成「算粒 50」
+      free: Number(data.free_point) || 0,
+      allFree: Number(data.all_free_point) || 0,
       vipGeminiRemain: vipQuota.gemini_remain || 0,
       vipWatermarkRemain: vipQuota.watermark_image_remain || 0,
     },
@@ -171,7 +176,8 @@ export function preflight(quota, { kind, modelKey }) {
   if (remain > 0) return { level: "ok", message: "", remain };
 
   if (kind === "model") {
-    const alternatives = Object.entries(quota.models)
+    // 只推荐 CLI 真正支持的模型：否则「可换用 jimeng-5-flash」传进去又被拒，用户白折腾
+    const alternatives = Object.entries(quota.models).filter(([key]) => SUPPORTED_MODEL_KEYS.has(key))
       .filter(([key, value]) => key !== modelKey && value > 0)
       .sort((a, b) => b[1] - a[1]);
     const hint = alternatives.length
