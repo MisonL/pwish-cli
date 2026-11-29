@@ -45,3 +45,16 @@ test("NO_COLOR 关掉颜色，FORCE_COLOR 强制开", () => {
   const forced = runCLI(["help"], { FORCE_COLOR: "1", NO_COLOR: "" });
   assert.ok(forced.stdout.includes("\u001b["), "FORCE_COLOR=1 时应有转义码");
 });
+
+test("task 查不到 id 时退出码 1，且不会抛 ReferenceError", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const path = await import("node:path");
+  const bin = path.join(import.meta.dirname, "..", "bin", "pwish.js");
+  const res = spawnSync(process.execPath, [bin, "task", "definitely-not-an-id"], {
+    encoding: "utf8",
+    env: { ...process.env, PWISH_TOKEN: "v2,10000001,482,0123456789abcdef0123456789abcdef", PWISH_API_BASE: process.env.PWISH_API_BASE || "http://127.0.0.1:1/api" },
+  });
+  assert.equal(res.status, 1, `退出码应为 1，实际 ${res.status}\n${res.stdout}\n${res.stderr}`);
+  assert.match(res.stdout, /未找到/);
+  assert.doesNotMatch(res.stdout + res.stderr, /is not defined/, "不应出现未定义变量");
+});

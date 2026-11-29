@@ -1367,10 +1367,15 @@ async function cmdTask(args) {
       conversationId: item.conversation_id,
     });
   }
-  if (args.flags.json) return json(out), missing ? 1 : 0;
+  const missing = out.filter((r) => !r.found).length; // 查不到的 id 要计入退出码，不能当成功
+  if (args.flags.json) {
+    json(out);
+    return missing ? 1 : 0;
+  }
   for (const r of out) {
     if (!r.found) {
-      say(`${yellow}${r.taskId} 未找到`);
+      // 站点只保留 1 小时，过期是最常见的「查不到」原因
+      say(`${yellow}${r.taskId} 未找到${dim}（任务可能已过期：站点只保留 1 小时）${reset}`);
       continue;
     }
     if (r.kind === "conversation") {
@@ -1380,7 +1385,7 @@ async function cmdTask(args) {
     }
     for (const u of r.images) say(`  ${u}`);
   }
-  return missing ? 1 : 0; // 有查不到的 id 时退出码非 0，「没查到」不能当成功
+  return missing ? 1 : 0;
 }
 
 async function cmdHistory(args) {

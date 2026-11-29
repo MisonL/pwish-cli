@@ -67,3 +67,35 @@ test("resolveTask 回退到会话并平铺取图", async () => {
   assert.equal(resolved.kind, "conversation");
   assert.equal(taskImageUrls(resolved).length, 2);
 });
+
+// ---- message_id 解析（`pwish show` 给出的是 message_id，task/download 也要认） ----
+
+test("批量接口占位后，单条消息接口能兜住 message_id", async () => {
+  const client = fakeClient({
+    "tasks/login/image-messages/batch": { data: { items: { "m-1": { state: 15021, message_id: "", task_id: "" } } } },
+    "tasks/login/image-messages/": { data: { message_id: "m-1", status: 1, answer: [{ file: "https://x/a.png" }] } },
+  });
+  const resolved = await resolveTask(client, "m-1");
+  assert.equal(resolved.kind, "image");
+  assert.equal(resolved.item.message_id, "m-1");
+});
+
+test("过期任务（TASK_EXPIRED）不崩溃，返回 null", async () => {
+  const client = fakeClient({
+    "tasks/login/image-messages/batch": { data: { items: {} } },
+    "tasks/login/image-messages/": { throw: "任务已过期（超过 1 小时）（TASK_EXPIRED）" },
+    "tasks/login/suite/": { throw: "TASK_EXPIRED" },
+    "image/conversations/": { throw: "not found" },
+  });
+  assert.equal(await resolveTask(client, "m-1"), null);
+});
+
+test("单条消息接口优先于套图与会话（避免多余请求）", async () => {
+  const client = fakeClient({
+    "tasks/login/image-messages/batch": { data: { items: {} } },
+    "tasks/login/image-messages/": { data: { message_id: "m-2", answer: [{ file: "https://x/b.png" }] } },
+  });
+  const resolved = await resolveTask(client, "m-2");
+  assert.equal(resolved.kind, "image");
+  assert.equal(resolved.item.message_id, "m-2");
+});

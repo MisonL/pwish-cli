@@ -200,6 +200,14 @@ export async function resolveTask(client, id) {
     /* 不是对话式任务 id，继续尝试 */
   }
   try {
+    // 单条消息接口：`pwish show` 给出的是 message_id，用这个才能查到
+    const res = await client.request(`tasks/login/image-messages/${id}`, { timeout: 30_000 });
+    const item = res.data;
+    if (item && (item.message_id || item.task_id || item.answer)) return { kind: "image", item };
+  } catch {
+    /* 过期或不是消息 id */
+  }
+  try {
     const item = await getSuiteTask(client, id);
     if (item && (item.items || item.answer)) return { kind: "suite", item };
   } catch {

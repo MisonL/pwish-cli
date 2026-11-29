@@ -5,6 +5,25 @@
 
 ## [Unreleased]
 
+## [0.20.5] - 2026-11-29
+
+### Fixed
+
+- **`pwish task` 查不到 id 时会抛 `missing is not defined`**：0.18.2 记录「查不到的 id 计入退出码」
+  时只写了返回值没声明变量。退出码恰好也是 1，所以测试一直是绿的——和 0.18.1 的
+  `timestamp is not defined` 是同一类错误
+- **`pwish show` 给出的 id 无法用于 `task` / `download`**：`show` 打印的是 `message_id`，
+  而 `resolveTask` 只查了批量、套图、会话三个入口。现在补上单条消息接口
+  （`tasks/login/image-messages/<id>`），最近 1 小时内的任务可以直接查
+- 查不到时提示「任务可能已过期：站点只保留 1 小时」，而不是干巴巴一句「未找到」
+
+### Tests
+
+- 新增 `resolve-task` 用例 3 条（message_id 解析 / 过期不崩溃 / 优先命中）与 1 条 CLI 级回归
+  （断言 `task` 坏 id 退出码 1 且输出里不含 `is not defined`）
+- 补回被我误覆盖的 3 条原有 `resolveTask` 覆盖（套图按场景取图、会话回退等）
+- 测试 187 → 191
+
 ## [0.20.4] - 2026-11-28
 
 ### Fixed
