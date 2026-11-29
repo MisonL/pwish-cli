@@ -51,7 +51,9 @@ const TOOL_FIELDS = {
   upscale: { remain: "scale_login_num" },
   restore: { remain: "scale_pro_gift" },
   whitebg: { remain: "product_restore" },
-  expand: { remain: "image_expand_num" },
+  // 实测：`image_expand_num` 为 0 时扩展**仍然成功**（计数不参与放行），
+  // 所以这个字段只用于展示，不能用它拦截
+  expand: { remain: "image_expand_num", noBlock: true },
   bg: { remain: "background_free_num" },
   dewatermark: { remain: "watermark_image_free_num" },
   erase: { remain: "object_refine_num" },
@@ -143,6 +145,8 @@ export function preflight(quota, { kind, modelKey }) {
     kind === "model" ? modelRemain(quota, modelKey) : kind === "tool" ? toolRemainOf(quota, modelKey) : quota.designer[modelKey];
 
   if (remain === undefined) return { level: "ok", message: "额度未知，以接口返回为准" };
+  // 有些工具的计数字段并不参与放行（实测 expand 计 0 次仍能出图），不能用它拦
+  if (kind === "tool" && TOOL_FIELDS[modelKey]?.noBlock) return { level: "ok", message: "", remain };
   if (remain > 0) return { level: "ok", message: "", remain };
 
   if (kind === "model") {

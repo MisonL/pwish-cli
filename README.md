@@ -101,7 +101,7 @@ npm i -g pwish-cli@latest        # 手动升级
 ```bash
 npm run verify   # = npm run check + npm test（CI 同一套）
 npm run check    # 自检：语法 / 未使用 import / 硬编码凭证 / 输出层规范
-npm test         # node --test，227 个用例
+npm test         # node --test，232 个用例
 npm run test:watch
 ```
 
@@ -513,6 +513,8 @@ PR 同样欢迎，尤其是：
 
 **产品与环境限制**：
 
+- `pwish quota` 里**图像扩展**显示「不计次」：实测 `image_expand_num` 为 0 时扩展仍能成功，
+  该计数不参与放行，所以 CLI 不会用它拦截。
 - 免费额度生成的图片**带水印**（URL/文件名含 `-wm_`）；去水印需按站点规则付费。
 - 结果图片 URL 是签名链接（约 2 小时），过期用 `pwish download` 重新拉：它会重新查询任务，
   拿到服务端当时返回的最新地址；CLI 本身不做签名计算。

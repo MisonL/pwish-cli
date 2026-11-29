@@ -147,6 +147,9 @@ async function cmdWhoami(args) {
   return 0;
 }
 
+/** 计数字段不参与放行的工具（实测 0 次仍能出图），展示时加注说明。 */
+const NO_BLOCK_TOOLS = new Set(["expand"]);
+
 const QUOTA_ROWS = [
   ["Gemini 3（电商模型 3.0）", "gemini-3"],
   ["Nano Banana 2 / Gemini 3.1", "nano-banana-pro"],
@@ -316,7 +319,9 @@ async function cmdQuota(args) {
   say(`\n${cyan}图片工具（今日剩余次数）`);
   for (const [label, key] of TOOL_ROWS) {
     const { remain } = quota.tools[key] || {};
-    say(`  ${padDisplay(label, 28)} ${quotaCell(remain)}`);
+    // 个别工具的计数不参与放行（实测 0 次也能用），别让「0」误导用户
+    const note = NO_BLOCK_TOOLS.has(key) ? `${dim}（不计次，0 也能用）${reset}` : "";
+    say(`  ${padDisplay(label, 28)} ${quotaCell(remain)}${note}`);
   }
 
   if (!hasCredits(quota) && !quota.membership.isVip) {

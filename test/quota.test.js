@@ -132,3 +132,28 @@ test("算粒充裕时免费次数为 0 的套图仍会提示付费路径而不�
   assert.equal(res.level, "block");
   assert.match(res.message, /算粒/);
 });
+
+test("计数不参与放行的工具（expand）不会被预检拦下", async () => {
+  const { preflight } = await import("../src/quota.js");
+  const quota = {
+    membership: { isVip: false },
+    models: {},
+    designer: {},
+    tools: { expand: { remain: 0 } },
+    credits: { free: 0, allFree: 0, vipGeminiRemain: 0 },
+  };
+  const res = preflight(quota, { kind: "tool", modelKey: "expand" });
+  assert.equal(res.level, "ok", "实测 image_expand_num 为 0 时扩展仍能成功，不能拦");
+});
+
+test("普通工具额度为 0 时仍然拦下（对照：幽灵模特真的会 CREDIT_NOT_ENOUGH）", async () => {
+  const { preflight } = await import("../src/quota.js");
+  const quota = {
+    membership: { isVip: false },
+    models: {},
+    designer: {},
+    tools: { mannequin: { remain: 0 } },
+    credits: { free: 0, allFree: 0, vipGeminiRemain: 0 },
+  };
+  assert.equal(preflight(quota, { kind: "tool", modelKey: "mannequin" }).level, "block");
+});
