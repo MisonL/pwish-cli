@@ -156,6 +156,19 @@ export function preflight(quota, { kind, modelKey }) {
     return { level: "block", message: `免费次数已用完，${hint}${creditHint}`, remain: 0 };
   }
 
+  if (kind === "design") {
+    // 实测：套图/详情图按算粒计费，免费次数（llm_chat_suite/detail）只决定是否放行；
+    // 算粒为 0 时即使 --force 也会在服务端报 CREDIT_NOT_ENOUGH（而且提示词那步已经白跑了）
+    const paid = hasCredits(quota) || quota.membership.isVip;
+    return {
+      level: "block",
+      message: paid
+        ? "免费次数为 0；账号有算粒，加 --force 可按算粒计费生成"
+        : "套图/详情图按算粒计费，当前算粒为 0（免费次数不参与放行）；可 pwish quota 查看或升级会员",
+      remain: 0,
+    };
+  }
+
   const extra = hasCredits(quota) || quota.membership.isVip ? "；账号还有会员权益" : "";
   return { level: "block", message: `免费次数已用完（是否回补以站点为准）${extra}`, remain: 0 };
 }

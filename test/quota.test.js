@@ -94,3 +94,41 @@ test("hasCredits 统计免费算粒与会员算粒", () => {
   assert.equal(hasCredits(summarizeQuota({ local_vip_quota: { gemini_remain: 2 } })), true);
   assert.equal(hasCredits(summarizeQuota({ local_vip_quota: { gemini_remain: 0 } })), false);
 });
+
+test("套图/详情图预检说明按算粒计费（实测：--force 也只会报 CREDIT_NOT_ENOUGH）", async () => {
+  const { preflight } = await import("../src/quota.js");
+  const base = {
+    membership: { isVip: false },
+    models: {},
+    designer: { suite: 0, detail: 0, edit: 0 },
+    tools: {},
+    credits: { free: 0, allFree: 0, vipGeminiRemain: 0 },
+  };
+
+  const blocked = preflight(base, { kind: "design", modelKey: "suite" });
+  assert.equal(blocked.level, "block");
+  assert.match(blocked.message, /按算粒计费/);
+  assert.match(blocked.message, /算粒为 0/);
+
+  const withCredits = preflight(
+    { ...base, credits: { free: 50, allFree: 50, vipGeminiRemain: 0 } },
+    { kind: "design", modelKey: "suite" },
+  );
+  assert.equal(withCredits.level, "block", "仍然拦默认，避免意外花钱");
+  assert.match(withCredits.message, /有算粒/);
+  assert.match(withCredits.message, /--force/);
+});
+
+test("算粒充裕时免费次数为 0 的套图仍会提示付费路径而不是「额度未知」", async () => {
+  const { preflight } = await import("../src/quota.js");
+  const q = {
+    membership: { isVip: true },
+    models: {},
+    designer: { suite: 0 },
+    tools: {},
+    credits: { free: 0, allFree: 0, vipGeminiRemain: 10 },
+  };
+  const res = preflight(q, { kind: "design", modelKey: "suite" });
+  assert.equal(res.level, "block");
+  assert.match(res.message, /算粒/);
+});
