@@ -83,8 +83,27 @@ async function performUpload(client, abs, prefix) {
   const key = data.objects?.[name];
   if (!key) throw new Error(`上传授权未返回 object key：${JSON.stringify(data).slice(0, 200)}`);
 
-  const host = `${data.bucket}.${data.endpoint}`;
-  if (!/(^|\.)aliyuncs\.com$/i.test(host)) throw new Error(`上传授权返回了意外的 OSS 域名：${host}`);
+  // bucket 与 endpoint 分别校验：只对整个拼接串做后缀匹配时，
+  // 含 `/`、`@` 等分隔符的异常字段能让「白名单后缀」落在路径里，实际请求打到别的主机。
+  const bucket = String(data.bucket || "");
+  const endpoint = String(data.endpoint || "");
+  if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/i.test(bucket)) {
+    throw new Error(`上传授权返回了非法的 bucket：${bucket.slice(0, 80)}`);
+  }
+  if (!/^oss-[a-z0-9-]+\.aliyuncs\.com$/i.test(endpoint)) {
+    throw new Error(`上传授权返回了意外的 OSS endpoint：${endpoint.slice(0, 80)}`);
+  }
+  const host = `${bucket}.${endpoint}`;
+  const uploadUrl = `https://${host}/${key}`;
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(uploadUrl);
+  } catch {
+    throw new Error(`上传地址不合法：${uploadUrl.slice(0, 120)}`);
+  }
+  if (parsedUrl.origin !== `https://${host}`) {
+    throw new Error(`上传地址被改写到意外的主机：${parsedUrl.origin}`);
+  }
   const date = new Date().toUTCString();
   const callback = data.callback
     ? Buffer.from(
@@ -116,7 +135,7 @@ async function performUpload(client, abs, prefix) {
   // 同 key、同签名、同 x-oss-date → PUT 天然幂等，网络抖动重试是安全的。
   // 之前一次 ECONNRESET 就让整批上传（已经拿到 STS 的那批）报废。
   const putOnce = async () => {
-    const res = await netFetch(`https://${host}/${key}`, {
+    const res = await netFetch(uploadUrl, {
       signal: AbortSignal.timeout(180_000), // 大图上传可能慢，但必须有上限
       method: "PUT",
       headers: {

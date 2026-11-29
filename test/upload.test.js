@@ -16,7 +16,7 @@ test("ossV1Signature 对同名头做小写归一与字典序拼接", () => {
     verb: "PUT",
     mime: "image/png",
     date: "Thu, 26 Nov 2026 12:00:00 GMT",
-    bucket: "b",
+    bucket: "picwish-dev",
     key: "k.png",
     secret: "s",
   };
@@ -30,7 +30,7 @@ test("ossV1Signature 头顺序变化不影响结果，内容变化会改变签�
     verb: "PUT",
     mime: "image/jpeg",
     date: "d",
-    bucket: "b",
+    bucket: "picwish-dev",
     key: "k.jpg",
     secret: "s",
     ossHeaders: { "x-oss-date": "d" },
@@ -47,7 +47,7 @@ test("ossV1Signature 支持空 body（contentMd5 默认空串）", () => {
     verb: "PUT",
     mime: "application/octet-stream",
     date: "d",
-    bucket: "b",
+    bucket: "picwish-dev",
     key: "k",
     secret: "s",
     ossHeaders: {},
@@ -74,7 +74,7 @@ test("同一文件在一次进程内只上传一次，不同前缀各自独立",
       authCalls += 1;
       return {
         data: {
-          bucket: "b",
+          bucket: "picwish-dev",
           endpoint: "oss-cn-shenzhen.aliyuncs.com",
           objects: { "a.png": "k/a.png" },
           credential: { access_key_id: "id", access_key_secret: "sec", security_token: "tok" },
@@ -118,14 +118,14 @@ test("上传授权返回非阿里云 OSS 域名时拒绝，避免把文件 PUT �
   const client = {
     request: async () => ({
       data: {
-        bucket: "b",
+        bucket: "picwish-dev",
         endpoint: "evil.example.com",
         objects: { "b.png": "k/b.png" },
         credential: { access_key_id: "id", access_key_secret: "sec", security_token: "tok" },
       },
     }),
   };
-  await assert.rejects(() => uploadFile(client, file), /意外的 OSS 域名/);
+  await assert.rejects(() => uploadFile(client, file), /意外的 OSS endpoint|意外的 OSS 域名/);
 });
 
 test("上传缓存有上限，长跑批量任务不会无限增长", async () => {
@@ -213,7 +213,7 @@ test("OSS PUT 遇到网络错误重试，4xx 直接失败", async () => {
       if (p === "authorizations/oss") {
         return {
           data: {
-            bucket: "b",
+            bucket: "picwish-dev",
             endpoint: "oss-cn-shenzhen.aliyuncs.com",
             objects: { "a.png": "pub/a.png" },
             credential: { access_key_id: "id", access_key_secret: "sec", security_token: "tok" },

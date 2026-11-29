@@ -87,6 +87,10 @@ export function parseArgs(argv) {
       if (inline !== undefined && BOOLEAN_FLAGS.has(key)) {
         args.flags[key] = toBool(inline);
       } else if (inline !== undefined) {
+        // `--dryrun=true` 这类拼错的选项以前会被静默收下：用户以为在预演，实际会真跑
+        if (!VALUE_FLAGS.has(key)) {
+          throw new UserError(`未知选项 --${rawKey}。用 pwish help 查看支持的选项`, "UNKNOWN_FLAG");
+        }
         if (key === "image") pushImage(args.flags, inline);
         else args.flags[key] = inline;
       } else if (BOOLEAN_FLAGS.has(key)) {

@@ -63,3 +63,25 @@ test("pollTask 把已用时长透传给 onProgress", async () => {
   assert.equal(seen.length, 1);
   assert.equal(typeof seen[0].elapsedMs, "number");
 });
+
+test("任务失败时保留业务错误码，批量模式才能识别额度耗尽", async () => {
+  const { pollTask } = await import("../src/tasks.js");
+  await assert.rejects(
+    () => pollTask(async () => ({ state: 15546, code: "CREDIT_NOT_ENOUGH", error: "insufficient VIP balance" }), { intervalMs: 2, timeoutMs: 200 }),
+    (err) => {
+      assert.equal(err.code, "CREDIT_NOT_ENOUGH", "错误码不能丢，否则批量会继续建任务");
+      assert.match(err.message, /算粒不足|额度/);
+      return true;
+    },
+  );
+});
+
+test("state=15021 立即判失败并说明已过期，而不是等到超时", async () => {
+  const { pollTask } = await import("../src/tasks.js");
+  const started = Date.now();
+  await assert.rejects(
+    () => pollTask(async () => ({ state: 15021 }), { intervalMs: 2, timeoutMs: 5000 }),
+    /已过期/,
+  );
+  assert.ok(Date.now() - started < 1000, "应该立即失败，不该轮询到超时");
+});

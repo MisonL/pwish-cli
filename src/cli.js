@@ -243,14 +243,14 @@ function sleep(ms) {
 }
 
 /** 生成/处理前查一次额度，给出可读的预检结论。 */
-async function checkQuota(client, { kind, key, label, force }) {
+async function checkQuota(client, { kind, key, label, force, needed = 1 }) {
   let quota;
   try {
     quota = summarizeQuota(await freeCounts(client));
   } catch {
     return null; // 额度接口偶发失败不应阻断主流程
   }
-  const result = preflight(quota, { kind, modelKey: key });
+  const result = preflight(quota, { kind, modelKey: key, needed });
   if (result.level === "block" && !force) {
     throw new UserError(`${label}${result.message}\n若确认账号仍有权益，可加 --force 跳过预检`, "QUOTA_EXCEEDED");
   }
@@ -1183,6 +1183,7 @@ async function cmdGen(args) {
     key: model.key,
     label: `模型 ${model.key}：`,
     force: Boolean(args.flags.force),
+    needed: count,
   });
 
   let conversations = args.flags.conv || args.flags.conversation || null;
@@ -1343,6 +1344,7 @@ async function cmdSuite(args) {
     key: "suite",
     label: "套图：",
     force: Boolean(args.flags.force),
+    needed: sceneList.length,
   });
 
   log(`${dim}上传 ${images.length} 张商品图…`);
@@ -1483,7 +1485,13 @@ async function cmdDetail(args) {
     });
   }
 
-  const before = await checkQuota(client, { kind: "design", key: "detail", label: "详情图：", force: Boolean(args.flags.force) });
+  const before = await checkQuota(client, {
+    kind: "design",
+    key: "detail",
+    label: "详情图：",
+    force: Boolean(args.flags.force),
+    needed: requested.length,
+  });
 
   log(`${dim}上传 ${images.length} 张商品图…`);
   const uploaded = await uploadFiles(client, images);

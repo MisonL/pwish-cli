@@ -186,3 +186,13 @@ test("抠图/变清晰的剩余用「总额 - 已用」算（总额字段是常�
   assert.equal(toolRemainOf(quota, "cutout"), 6, "抠图 10-4=6");
   assert.equal(toolRemainOf(quota, "upscale"), 96, "变清晰 100-4=96");
 });
+
+test("需要多次时按本次张数判断：只剩 1 次不能放行 -n 2", async () => {
+  const { summarizeQuota, preflight } = await import("../src/quota.js");
+  // 模型计数字段只认数字：字符串被视为「语义未确认」，不参与放行判断
+  const q = summarizeQuota({ llm_chat_num_gm30: 1, free_point: 0, all_free_point: 0 });
+  assert.equal(preflight(q, { kind: "model", modelKey: "gemini-3", needed: 1 }).level, "ok");
+  const two = preflight(q, { kind: "model", modelKey: "gemini-3", needed: 2 });
+  assert.equal(two.level, "block", "只剩 1 次却要 2 张，必须提前拦下");
+  assert.match(two.message, /需要 2 次|只剩 1 次/);
+});

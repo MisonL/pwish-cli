@@ -42,7 +42,12 @@ export async function pollTask(
       onProgress?.({ state, progress, data, elapsedMs: Date.now() - started });
       // 失败优先于完成：有的任务会同时回 state<0 与 progress=100
       if (isFailureState(state)) {
-        throw new Error(failureText(state, data));
+        const err = new Error(failureText(state, data));
+        // 保留服务端的业务码/错误码：批量模式靠它判断「额度用尽，别再建任务了」
+        if (data.code !== undefined) err.code = typeof data.code === "string" ? data.code : String(data.code);
+        else if (Number(state) === 15546) err.code = "CREDIT_NOT_ENOUGH";
+        err.payload = data;
+        throw err;
       }
       // 完成判据必须两边一致：只看 progress=100 会在结果 URL 落库前就返回，
       // 上层拿到空 answers 后报「未返回图片」，其实再等一会儿就好
@@ -91,6 +96,7 @@ const FAILURE_STATES = new Map([
   [-1, "任务失败（state=-1）"],
   [15021, "任务已过期（站点只保留 1 小时）"],
   [15500, "任务不存在（可能已过期）"],
+  [15546, "算粒/额度不足"],
 ]);
 
 export function isFailureState(state) {
@@ -160,7 +166,14 @@ export async function waitForTasks(
       const progress = Number(item.progress ?? 0);
       onProgress?.({ taskId: id, state, progress, item });
       // 失败优先于完成：和 pollTask 保持一致
-      if (isFailureState(state)) done.set(id, { ...item, failed: true, error: failureText(state, item) });
+      if (isFailureState(state)) {
+        done.set(id, {
+          ...item,
+          failed: true,
+          error: failureText(state, item),
+          code: item.code !== undefined ? item.code : Number(state) === 15546 ? "CREDIT_NOT_ENOUGH" : "TASK_FAILED",
+        });
+      }
       else if (isDoneState(state, item)) done.set(id, item);
     }
     if (done.size === taskIds.length) break;

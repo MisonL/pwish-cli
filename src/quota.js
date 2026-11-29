@@ -164,7 +164,18 @@ export function hasCredits(quota) {
  * 生成前的额度预检。
  * @returns {{level:"ok"|"warn"|"block", message:string, remain?:number}}
  */
-export function preflight(quota, { kind, modelKey }) {
+export function preflight(quota, { kind, modelKey, needed = 1 }) {
+  // 组合工具：先抠图再换背景，任一环节没额度都会失败，必须一起看
+  if (modelKey === "bg") {
+    const cutRemain = toolRemainOf(quota, "cutout");
+    if (typeof cutRemain === "number" && cutRemain < needed) {
+      return {
+        level: "block",
+        message: `换背景内部要先抠图，当前抠图只剩 ${cutRemain} 次（本次要 ${needed} 次）`,
+        remain: cutRemain,
+      };
+    }
+  }
   const remain =
     kind === "model" ? modelRemain(quota, modelKey) : kind === "tool" ? toolRemainOf(quota, modelKey) : quota.designer[modelKey];
 
@@ -173,7 +184,16 @@ export function preflight(quota, { kind, modelKey }) {
   if (kind === "tool" && (TOOL_FIELDS[modelKey]?.noBlock || TOOL_FIELDS[modelKey]?.free)) {
     return { level: "ok", message: "", remain };
   }
-  if (remain > 0) return { level: "ok", message: "", remain };
+  // 需要多次时必须够：以前只判 remain > 0，`gen -n 2` 在只剩 1 次时照样提交两次，
+  // 第二张注定失败（额度已扣、图没有）
+  if (remain > 0 && remain >= needed) return { level: "ok", message: "", remain };
+  if (remain > 0 && remain < needed) {
+    return {
+      level: "block",
+      message: `本次需要 ${needed} 次，但只剩 ${remain} 次；减少张数（-n）或等额度恢复`,
+      remain,
+    };
+  }
 
   if (kind === "model") {
     // 只推荐 CLI 真正支持的模型：否则「可换用 jimeng-5-flash」传进去又被拒，用户白折腾
