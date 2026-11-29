@@ -58,3 +58,17 @@ test("task 查不到 id 时退出码 1，且不会抛 ReferenceError", async () 
   assert.match(res.stdout, /未找到/);
   assert.doesNotMatch(res.stdout + res.stderr, /is not defined/, "不应出现未定义变量");
 });
+
+test("download 找不到时给出保留期提示，退出码 1", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const path = await import("node:path");
+  const bin = path.join(import.meta.dirname, "..", "bin", "pwish.js");
+  const res = spawnSync(process.execPath, [bin, "download", "definitely-not-an-id"], {
+    encoding: "utf8",
+    env: { ...process.env, PWISH_TOKEN: "v2,10000001,482,0123456789abcdef0123456789abcdef", PWISH_API_BASE: "http://127.0.0.1:1/api" },
+  });
+  assert.equal(res.status, 1, `退出码应为 1，实际 ${res.status}\n${res.stderr}`);
+  // UserError 走 stderr（stdout 保持可管道化）
+  assert.match(res.stderr, /只保留 1 小时/);
+  assert.match(res.stderr, /pwish history/);
+});

@@ -215,6 +215,9 @@ pwish detail -i ./product.jpg --selling "简约白瓷马克杯 350ml，可微波
 
 ## 4. 结果查询与重下
 
+**保留期**：任务详情站点只留 1 小时，会话记录更久。超过 1 小时后别反复重试 `task <id>`，
+走 `history` → `show <会话id>` → `download <会话id>` 重新取图。
+
 ```bash
 pwish history [--limit 20]        # 历史会话（30 天内）
 pwish show <conversation_id>      # 会话里每条任务与图片 URL
@@ -234,6 +237,7 @@ pwish queue                       # 服务端队列状态
 | `UNAUTHORIZED` / 退出码 3 | 登录态过期 → 重新 `pwish login` |
 | 退出码 7 | 部分成功：有任务失败或下载失败。**看输出里的 URL**（额度已消耗，别重复生成）；`--json` 读 `downloadsFailed` |
 | 等待超时（退出码 1） | 任务还在排队：用 `pwish task <id>` 或 `pwish queue` 看，别重复提交 |
+| `task` / `download` 报「未找到」 | 任务详情超过 1 小时就没了。先 `pwish history` 找会话，再 `pwish show <会话id>` 或 `pwish download <会话id>` |
 | `INVALID_PARAM` | 参数不对：检查 `--ratio/--size/--scenes` 取值 |
 
 ### 5.1 失败后的处理顺序（照这个顺序，别跳步）

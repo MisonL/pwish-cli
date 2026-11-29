@@ -79,7 +79,7 @@ CLI 会自动在其中创建 `pwish/` 子目录；`--dir` 已经以 `pwish` 结�
 ```bash
 npm run verify   # = npm run check + npm test（CI 同一套）
 npm run check    # 自检：语法 / 未使用 import / 硬编码凭证 / 输出层规范
-npm test         # node --test，191 个用例
+npm test         # node --test，192 个用例
 npm run test:watch
 ```
 
@@ -262,9 +262,22 @@ pwish convert ./photo.png --format jpg|png|webp|bmp|gif
 pwish history [--limit 20]
 pwish show <conversation_id>
 pwish task <id> [...]                    # 对话任务 / 套图 / 详情图 / 会话 id 都能查
-pwish download <id> [-o 目录]           # 同上，三种 id 都可重新下载
+pwish download <id> [-o 目录]           # 同上，三种 id 都可重新下载（show 给的 message_id 也认）
 pwish queue
 ```
+
+### 保留期：任务详情 1 小时，会话更久
+
+站点对**任务详情只保留 1 小时**（工具、生图的 `task <id>` 都一样），超过后报
+「未找到 / 任务已过期」。但**会话记录保留更久**，所以过期后的正确姿势是：
+
+```bash
+pwish history                          # 找会话（会话 id 长期有效）
+pwish show <conversation_id>           # 会话里的每条 message 与图片 URL
+pwish download <conversation_id> -o dir  # 按会话整体重下
+```
+
+另外 OSS 图片 URL 本身有签名有效期（约 2 小时），拿到 URL 后尽快下载到本地。
 
 全局开关：`--json`（机器可读）、`-o/--out`（输出目录，默认 `out/`）、`--version`（版本号）、
 `--quiet`（只输出结果行）、`--dry-run`（预估消耗，不上传不建任务）、`--force`（跳过额度预检）。

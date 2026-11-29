@@ -1443,16 +1443,36 @@ async function cmdDownload(args) {
   const outDir = args.flags.out || args.flags.o || loadConfig().outDir;
   const resolved = await resolveTask(client, id);
   const urls = taskImageUrls(resolved);
-  if (!urls.length) throw new UserError(`没有找到任务或会话 ${id} 的图片`, "NOT_FOUND");
+  if (!urls.length) {
+    // 任务详情只保留 1 小时，是最常见的「刚跑完却找不到」
+    throw new UserError(
+      `没有找到任务或会话 ${id} 的图片\n` +
+        `任务详情站点只保留 1 小时（会话记录更久）；过期后请用 pwish history 找会话重新取图`,
+      "NOT_FOUND",
+    );
+  }
 
   const stamp = timestamp();
   const files = [];
+  const failed = [];
   for (const [i, url] of urls.entries()) {
-    const saved = await downloadImage(url, outDir, `${stamp}-${i + 1}`);
-    files.push(saved.file);
-    say(saved.file);
+    try {
+      const saved = await downloadWithRetry(url, outDir, `${stamp}-${i + 1}`, ".png");
+      files.push(saved.file);
+      say(saved.file);
+    } catch (err) {
+      failed.push({ url, error: err.message });
+    }
   }
-  if (args.flags.json) json({ files });
+  if (args.flags.json) {
+    json({ files, downloadsFailed: failed });
+    return failed.length ? 7 : 0;
+  }
+  if (failed.length) {
+    say(`${yellow}! ${failed.length} 张下载失败，可用下面的 URL 手动重取：${reset}`);
+    for (const f of failed) say(`  ${f.url} ${dim}(${f.error})${reset}`);
+    return 7;
+  }
   return 0;
 }
 
