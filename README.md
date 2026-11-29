@@ -421,6 +421,10 @@ pwish skill --install
   CLI 的 `pwish batch suite` 类需求可用现有的 `pwish suite` 循环替代。
 - **AI 阴影未接入**：`tasks/login/ai-shadow` 参数已摸清（`bg_color` 必填，否则 `15557 Error color`），
   但单张模式建任务后 `task failed`、批量模式直接算粒不足，同样无法验证产出。
+- **`suite` / `detail` 未做端到端验证**：两者的放行闸门是免费次数（`llm_chat_suite` / `llm_chat_detail`），
+  但**实际出图按算粒计费**。用 `suite --force` 真跑过一次，服务端返回
+  `CREDIT_NOT_ENOUGH · use count exceed`（且提示词那步已经白跑）。所以这两个命令的**请求结构**是按站点接口写的、
+  但**产出质量与完整链路没有真实成功样本**；账号有算粒后应优先补验这一项。
 - **商品还原需要 2 张图**：`pwish whitebg` 是站点后处理接口，服务端硬性校验 `exactly 2 source images`。
 - **AI 试衣没有独立接口**：`virtual-try-on-clothes` 页面是把用户导流进 AI 设计师，计费项叫
   `virtualTryOnOrArt`（会员 12 / 免费 5）。也就是说它等价于「AI 设计师 + 两张参考图（人像 + 衣服）」，
