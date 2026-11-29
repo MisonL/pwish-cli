@@ -1,0 +1,11 @@
+# 统一换行符：Windows 上默认 autocrlf 会把工作区变成 CRLF，
+# 导致格式检查（按 LF 写的规则）在 Windows CI 上全部报错。
+* text=auto eol=lf
+
+# 图片等二进制不要做换行转换
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.ico binary
