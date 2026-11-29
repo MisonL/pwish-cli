@@ -64,14 +64,32 @@ async function fetchLatest(fetchImpl) {
   return typeof body.version === "string" ? body.version : null;
 }
 
+/**
+ * 后台安装。返回「能不能启动 npm」——安装本身的成败在子进程里，这里不等待。
+ * 必须监听 `error`：没有 npm（精简镜像、PATH 被改）时 spawn 会异步抛错，
+ * 不接住就是未捕获异常，把命令本身的正常输出和退出码一起搞乱。
+ */
 function installDetached(version) {
-  const child = spawn("npm", ["install", "-g", `pwish-cli@${version}`], {
-    detached: true,
-    stdio: "ignore",
-    env: process.env,
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
+    try {
+      const child = spawn("npm", ["install", "-g", `pwish-cli@${version}`], {
+        detached: true,
+        stdio: "ignore",
+        env: process.env,
+      });
+      child.once("spawn", () => done(true));
+      child.once("error", () => done(false));
+      child.unref?.();
+    } catch {
+      done(false);
+    }
   });
-  child.unref?.();
-  return true;
 }
 
 /**
@@ -113,15 +131,24 @@ export async function runUpgradeCheck({
 
   if (!latest || compareVersion(latest, current) <= 0) return { checked, latest };
 
-  // 同一版本只尝试一次；权限不足时不会每次都重试
+  // 同一版本只尝试一次：失败后静默（提示只在失败那一次给过），避免每次运行都刷一行
   if (cache.attemptedFor === latest) {
-    return { checked, latest, notice: `新版本 ${latest} 可用，上次自动升级未成功，可手动 npm i -g pwish-cli` };
+    return { checked, latest };
   }
 
+  let started = false;
   try {
-    install(latest);
+    started = await install(latest);
   } catch {
-    return { checked, latest, notice: `新版本 ${latest} 可用，自动升级失败，可手动 npm i -g pwish-cli` };
+    started = false;
+  }
+  if (!started) {
+    writeCache(cacheFile, { ...readCache(cacheFile), latest, attemptedFor: latest, failedAt: now });
+    return {
+      checked,
+      latest,
+      notice: `新版本 ${latest} 可用，但自动升级没能启动（找不到 npm？），可手动 npm i -g pwish-cli`,
+    };
   }
   writeCache(cacheFile, { ...readCache(cacheFile), latest, attemptedFor: latest });
   return { checked, latest, upgrading: true, notice: `发现新版本 ${latest}，已在后台升级（本次仍运行 ${current}，下次运行生效）` };

@@ -58,7 +58,7 @@ test("发现新版本时后台安装，并提示「下次运行生效」", async
   assert.equal(JSON.parse(fs.readFileSync(cacheFile, "utf8")).attemptedFor, "0.21.0");
 });
 
-test("同一版本安装失败过就不再反复尝试，改为提示手动升级", async (t) => {
+test("同一版本试过就不再重复安装，也不再刷提示", async (t) => {
   const cacheFile = tmpCache(t);
   fs.writeFileSync(cacheFile, JSON.stringify({ checkedAt: Date.now(), latest: "0.21.0", attemptedFor: "0.21.0" }));
   const res = await runUpgradeCheck({
@@ -68,8 +68,23 @@ test("同一版本安装失败过就不再反复尝试，改为提示手动升�
     fetchImpl: fetchReturning("0.21.0"),
     install: () => assert.fail("同一版本不重复安装"),
   });
-  assert.match(res.notice, /手动 npm i -g pwish-cli/);
+  assert.equal(res.notice, undefined, "失败提示只给一次，之后静默");
   assert.equal(res.upgrading, undefined);
+});
+
+test("npm 不存在（安装起不来）时给出一次性手动升级提示，且不崩", async (t) => {
+  const cacheFile = tmpCache(t);
+  const res = await runUpgradeCheck({
+    current: "0.20.10",
+    cacheFile,
+    env: {},
+    fetchImpl: fetchReturning("0.21.0"),
+    install: async () => false,
+  });
+  assert.match(res.notice, /没能启动/);
+  assert.match(res.notice, /手动 npm i -g pwish-cli/);
+  const cache = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+  assert.equal(cache.attemptedFor, "0.21.0", "失败也要记录，避免每次运行都重试");
 });
 
 test("已是最新版本时什么也不做", async (t) => {
@@ -129,4 +144,24 @@ test("--version 这类瞬时命令不做升级检查（不会写 update.json）"
   assert.equal(res.status, 0);
   assert.match(res.stdout, /pwish \d+\.\d+\.\d+/);
   assert.equal(fs.existsSync(path.join(dir, "update.json")), false, "瞬时命令不应触发联网检查");
+});
+
+test("npm 缺失时 CLI 不抛未捕获异常（无崩溃堆栈）", async (t) => {
+  const { spawnSync } = await import("node:child_process");
+  const path = await import("node:path");
+  const bin = path.join(import.meta.dirname, "..", "bin", "pwish.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-up-npm-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // 缓存直接指向一个更高的版本，强制触发「安装」分支
+  fs.writeFileSync(path.join(dir, "update.json"), JSON.stringify({ checkedAt: Date.now(), latest: "9.9.9" }));
+
+  const res = spawnSync(process.execPath, [bin, "quota"], {
+    encoding: "utf8",
+    env: { ...process.env, PWISH_CONFIG_DIR: dir, PATH: "/nonexistent", CI: "" },
+  });
+
+  const all = `${res.stdout}${res.stderr}`;
+  assert.doesNotMatch(all, /Node\.js v\d+/, "不应出现 Node 崩溃堆栈");
+  assert.doesNotMatch(all, /Unhandled|uncaught/i);
+  assert.equal(res.status, 3, "未登录仍然是 3，升级失败不能改退出码");
 });
