@@ -39,7 +39,7 @@ test("负数值需要显式内联写法，避免被误判为选项", () => {
 
 test("CLI --version 输出版本号", () => {
   const bin = fileURLToPath(new URL("../bin/pwish.js", import.meta.url));
-  const r = spawnSync(process.execPath, [bin, "--version"], { encoding: "utf8" });
+  const r = spawnSync(process.execPath, [bin, "--version"], { encoding: "utf8", env: { ...process.env, PWISH_NO_AUTO_UPGRADE: "1" } });
   assert.equal(r.status, 0);
   assert.match(r.stdout.trim(), /^pwish \d+\.\d+\.\d+$/);
 });

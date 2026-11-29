@@ -22,6 +22,7 @@ import {
 } from "./tools.js";
 import { log, say, json, cyan, green, yellow, dim, reset, setQuiet } from "./output.js";
 import { timestamp, safeName } from "./filename.js";
+import { PLANNED, plannedNotice } from "./planned.js";
 import { loadConfig, saveConfig, readCachedUser, writeCachedUser, UserError, CONFIG_PATH, userIdOfToken } from "./config.js";
 import { createClient, loginWithToken, ApiError } from "./api.js";
 import { startAuthServer, openBrowser } from "./auth-server.js";
@@ -666,6 +667,7 @@ async function cmdBatch(args) {
       "BATCH_UNSUPPORTED",
     );
   }
+  if (name === "suite" || name === "detail") return cmdPlanned("batch-suite", args);
   const tool = TOOLS[name];
   if (!tool) {
     throw new UserError(
@@ -1476,6 +1478,18 @@ async function cmdDownload(args) {
   return 0;
 }
 
+/** 预留功能的统一出口：打印卡点与替代方案，退出码 4（未实现，不是参数错误）。 */
+function cmdPlanned(key, args) {
+  const item = PLANNED[key];
+  if (args.flags.json) {
+    json({ planned: true, feature: key, label: item?.label, usage: item?.usage, blocker: item?.blocker, need: item?.need, alternative: item?.alternative, endpoint: item?.endpoint ?? null });
+  } else {
+    say(`${cyan}◆ ${item?.label || key}${reset}`);
+    say(plannedNotice(key));
+  }
+  return 4;
+}
+
 async function cmdQueue(args) {
   const client = clientFromConfig(args.flags);
   const data = await queueStatus(client);
@@ -1560,6 +1574,12 @@ ${cyan}查询与下载
   pwish download <id> [-o dir]  重新下载图片
   pwish queue                   查看任务队列
 
+${cyan}预留（尚未实现/未验证，调用会说明卡点与替代方案）
+  pwish video <图片>            视频生成（账号无视频额度，未能实测）
+  pwish shadow <图片> --color   AI 阴影（会员算粒管线，未能实测）
+  pwish collage <图片...>       拼图（站点是前端 canvas，无服务端接口）
+  pwish batch suite <目录>      官方批量套图（只走算粒，免费额度不放行）
+
 ${cyan}其他
   pwish models                  列出模型/比例/清晰度
   pwish skill --install         安装 agent skill
@@ -1640,6 +1660,10 @@ export async function main(argv) {
       return cmdDownload(args);
     case "queue":
       return cmdQueue(args);
+    case "video":
+    case "shadow":
+    case "collage":
+      return cmdPlanned(cmd, args);
     default:
       log(`未知命令：${cmd}\n`);
       help();

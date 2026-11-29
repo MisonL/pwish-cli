@@ -21,7 +21,7 @@ function runCLI(args, env = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "pw-home-"));
   homes.push(home);
   return spawnSync(process.execPath, [BIN, ...args], {
-    env: { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, "config"), ...env },
+    env: { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, "config"), PWISH_NO_AUTO_UPGRADE: "1", ...env },
     encoding: "utf8",
   });
 }
@@ -52,7 +52,7 @@ test("task 查不到 id 时退出码 1，且不会抛 ReferenceError", async () 
   const bin = path.join(import.meta.dirname, "..", "bin", "pwish.js");
   const res = spawnSync(process.execPath, [bin, "task", "definitely-not-an-id"], {
     encoding: "utf8",
-    env: { ...process.env, PWISH_TOKEN: "v2,10000001,482,0123456789abcdef0123456789abcdef", PWISH_API_BASE: process.env.PWISH_API_BASE || "http://127.0.0.1:1/api" },
+    env: { ...process.env, PWISH_TOKEN: "v2,10000001,482,0123456789abcdef0123456789abcdef", PWISH_API_BASE: process.env.PWISH_API_BASE || "http://127.0.0.1:1/api", PWISH_NO_AUTO_UPGRADE: "1" },
   });
   assert.equal(res.status, 1, `退出码应为 1，实际 ${res.status}\n${res.stdout}\n${res.stderr}`);
   assert.match(res.stdout, /未找到/);
@@ -65,7 +65,7 @@ test("download 找不到时给出保留期提示，退出码 1", async () => {
   const bin = path.join(import.meta.dirname, "..", "bin", "pwish.js");
   const res = spawnSync(process.execPath, [bin, "download", "definitely-not-an-id"], {
     encoding: "utf8",
-    env: { ...process.env, PWISH_TOKEN: "v2,10000001,482,0123456789abcdef0123456789abcdef", PWISH_API_BASE: "http://127.0.0.1:1/api" },
+    env: { ...process.env, PWISH_TOKEN: "v2,10000001,482,0123456789abcdef0123456789abcdef", PWISH_API_BASE: "http://127.0.0.1:1/api", PWISH_NO_AUTO_UPGRADE: "1" },
   });
   assert.equal(res.status, 1, `退出码应为 1，实际 ${res.status}\n${res.stderr}`);
   // UserError 走 stderr（stdout 保持可管道化）

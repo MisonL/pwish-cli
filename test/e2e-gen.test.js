@@ -73,7 +73,7 @@ function runCLI(args, env) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "pw-e2e-"));
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [BIN, ...args], {
-      env: { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, "cfg"), PWISH_TOKEN: TOKEN, NO_COLOR: "1", ...env },
+      env: { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, "cfg"), PWISH_TOKEN: TOKEN, NO_COLOR: "1", PWISH_NO_AUTO_UPGRADE: "1", ...env },
     });
     let stdout = "";
     let stderr = "";

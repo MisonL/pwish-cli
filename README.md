@@ -24,6 +24,7 @@ pwish suite -i ./mug.jpg --selling "白瓷马克杯 350ml" --scenes main,selling
 - [安装](#安装) · [登录](#登录) · [会员与额度反馈](#会员与额度反馈) · [命令](#命令) · [例子](#例子)
 - [模型](#模型) · [接口说明](#接口说明随站点更新可能变化) · [Skill](#skill)
 - [开发与测试](#开发与测试) · [已知限制](#已知限制)
+- [未完成验证的功能](#未完成验证的功能需要算粒--会员账号) · [自动升级](#自动升级)
 
 ## 特性
 
@@ -74,12 +75,31 @@ pwish skill --install    # 安装到 ~/.agents/skills/pwish/SKILL.md
 如果 agent 从其他技能目录加载（如 `~/.codex/skills/`），用 `--dir` 指向那个技能根目录即可，
 CLI 会自动在其中创建 `pwish/` 子目录；`--dir` 已经以 `pwish` 结尾时则直接写入该目录。
 
+## 自动升级
+
+CLI 每次运行结束会检查一次 npm 上的最新版本（结果缓存 24 小时），发现新版就**在后台安装**，
+**下次运行生效**——当前进程不会中途换代码。
+
+```bash
+pwish --version                  # 看当前版本
+PWISH_NO_AUTO_UPGRADE=1 pwish …  # 关闭自动升级（CI 里默认关闭）
+npm i -g pwish-cli@latest        # 手动升级
+```
+
+行为约定：
+
+- 每个版本只尝试安装一次；权限不足导致失败时，下次只提示「可手动升级」，不会反复尝试
+- 离线 / registry 不可用 / 超时一律**静默忽略**，不影响命令本身，1 小时后重试
+- 检查与安装都在命令**跑完之后**进行，不拖慢正常执行；stdout 不会被提示污染
+- `--version` / `help` / `models` / `skill` / `logout` 这类瞬时命令跳过检查（不为查版本多等一次网络）
+- `CI=true` 或 `PWISH_NO_AUTO_UPGRADE=1` 时完全跳过
+
 ## 开发与测试
 
 ```bash
 npm run verify   # = npm run check + npm test（CI 同一套）
 npm run check    # 自检：语法 / 未使用 import / 硬编码凭证 / 输出层规范
-npm test         # node --test，202 个用例
+npm test         # node --test，214 个用例
 npm run test:watch
 ```
 
@@ -220,6 +240,7 @@ CLI 只做两件事：把非 0 视为可用、把 0 视为不可用；恢复时�
 | 1 | 任务/接口失败、等待超时、`task` 里任一 id 找不到 |
 | 2 | 参数或用法错误（未知命令、未知选项、缺必填参数） |
 | 3 | 未登录 / 登录态失效（`PWISH_TOKEN` 无效） |
+| 4 | 功能预留未实现（`video` / `shadow` / `collage` / `batch suite`），调用会说明卡点与替代方案 |
 | 7 | 部分成功：有任务失败，**或**结果已生成但下载失败（此时会打印 URL，`--json` 带 `downloadsFailed`） |
 
 `--json` 模式下 stdout 只有一份 JSON，进度与提示都走 stderr，可以直接管道消费。
@@ -359,8 +380,11 @@ pwish dewatermark ./old.jpg -o out/fix
 
 ### 场景（`--scenes`）
 
-电商套图支持 5 个场景，均已实测：`main`(白底主图) `core`(核心卖点图) `selling`(卖点图) `material`(材质图) `person`(模特展示图)。
+电商套图支持 5 个场景：`main`(白底主图) `core`(核心卖点图) `selling`(卖点图) `material`(材质图) `person`(模特展示图)。
 站点 UI 还有「场景展示图」「多场景拼图」两个选项，其接口参数尚未确认，CLI 暂不支持。
+
+> 注意：场景**参数与请求结构**是按站点接口实现并校验过的，但套图整体**尚未取得真实成功样本**
+> （账号算粒为 0，实测会被 `CREDIT_NOT_ENOUGH` 拦下），详见 [未完成验证的功能](#未完成验证的功能需要算粒--会员账号)。
 
 ## 接口说明（随站点更新可能变化）
 
@@ -408,6 +432,47 @@ pwish skill --install
 
 代理：CLI 用 Node 内置 `fetch`，需要走代理时用 `NODE_USE_ENV_PROXY=1 HTTPS_PROXY=http://127.0.0.1:7890 pwish gen ...`
 （Node 24+ 支持；不引入第三方依赖）。
+
+## 未完成验证的功能（需要算粒 / 会员账号）
+
+下面这些功能**没有真实成功样本**——不是没写代码，而是免费账号跑不通，无法验证产出与契约。
+按「能不能用」的顺序排列，后面附上需要什么条件才能补完。
+
+| 功能 | 当前状态 | 卡点 | 补完需要 | 对应命令 |
+|---|---|---|---|---|
+| 电商套图 | 请求结构已实现，**无成功样本** | 放行看免费次数，实际出图按算粒；免费账号必失败 | 有算粒的账号跑一次单场景 | `pwish suite -i 图 --selling "卖点" --scenes main` |
+| 电商详情图 | 同上 | 同上 | 同上 | `pwish detail -i 图 --selling "卖点" --scenes poster` |
+| 视频生成 | **未封装**（`video` 预留入口） | 账号无视频额度，接口无法实测 | 有视频额度的账号 | `pwish video`（当前直接提示未实现） |
+| AI 阴影 | **未封装**（`shadow` 预留入口） | 单张建任务后 `task failed`；批量直接算粒不足 | 会员账号 + 有效参数样本 | `pwish shadow`（当前直接提示未实现） |
+| 官方批量套图 | **未封装**（`batch suite` 预留入口） | 只走算粒，免费额度不参与放行 | 算粒充足的账号 | `pwish batch suite 目录`（当前提示改用 `pwish suite` 循环） |
+| 拼图 | **未实现**（`collage` 预留入口） | 站点在浏览器 canvas 完成合成，无服务端接口 | 无需账号，需要有人实现本地合成 | `pwish collage`（当前直接提示未实现） |
+| `gen --mode stable` | 未实测 | 只有 `nano-banana` / `gpt-image-2` 两族会下发 `pattern` | 对应模型有额度 | `pwish gen "..." --mode stable` |
+| 高并发 / 大批量 | 未压测 | 需要足够额度才能跑几十张 | 大额度账号 | `pwish batch cutout 目录 --concurrency 4` |
+
+**已经真实验证过的部分**（可放心使用）：`gen`、`cutout`、`upscale`、`restore`、`whitebg`、`mannequin`、
+`flatlay`、`wrinkle`、`expand`、`translate`、`bg`、`dewatermark`、`erase`、`colorize`、`convert`、
+`batch <工具>`、`batch gen`、`history` / `show` / `task` / `download` / `queue` / `quota` / `whoami`。
+
+### 欢迎协助补完（提供额度 / 提 PR）
+
+如果你有**已充值或会员**的佐糖账号，愿意帮忙验证上面任何一项，非常欢迎：
+
+1. 跑对应命令，加 `--json` 便于贴结果，例如：
+
+   ```bash
+   pwish suite -i ./product.jpg --selling "保温杯 500ml" --scenes main --json -o /tmp/verify
+   pwish detail -i ./product.jpg --selling "保温杯 500ml" --scenes poster --json -o /tmp/verify
+   ```
+
+2. 把**命令 + 输出（含 `--json` 结果）+ 结果文件是否正常**发到 issue 或 PR。
+3. **务必不要贴 token**：`~/.config/pwish/config.json` 里的 `token`、环境变量 `PWISH_TOKEN`
+   都等同于账号凭据；贴之前请确认已删除（输出里不会包含 token，但截图容易带上）。
+
+PR 同样欢迎，尤其是：
+
+- 把某一项预留入口从「提示未实现」变成真实实现（`src/planned.js` 里有每项需要的接口信息与阻塞原因）
+- 修正文档里与实测不符的描述（接口无公开文档，字段全靠实测）
+- 新增站点上线的新工具
 
 ## 已知限制
 
