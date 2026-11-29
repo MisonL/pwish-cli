@@ -43,26 +43,32 @@ const DESIGN_FIELDS = {
 /**
  * 图片工具 → 剩余次数字段。
  *
- * 只取「还能用几次」这一列：站点另有一组 `*_used_free_num`，但实测对抠图、格式转换
- * 连续成功调用后并不变化（翻译、扩图则会实时递减），语义无法确认，所以不展示、不参与判断。
+ * 站点给两组数字：`*_login_num` 是**登录赠送的总额（常量，跑多少次都不变）**，
+ * `*_used_free_num` 是**真实已用次数**（每跑一次 +1）。
+ * 实测：连跑两次抠图，`segmentation_login_num` 恒为 10，而 `segmentation_used_free_num` 从 1 变 2。
+ * 所以「剩余」必须用 `总额 - 已用` 算，直接把总额当剩余会永远显示满额、永远拦不住。
+ *
+ * 没有 used 字段的工具（水印、格式转换等）计数字段本身就是递减的剩余值。
  */
 const TOOL_FIELDS = {
-  cutout: { remain: "segmentation_login_num" },
-  upscale: { remain: "scale_login_num" },
+  cutout: { total: "segmentation_login_num", used: "segmentation_used_free_num" },
+  upscale: { total: "scale_login_num", used: "scale_used_free_num" },
   restore: { remain: "scale_pro_gift" },
   whitebg: { remain: "product_restore" },
   // 实测：`image_expand_num` 为 0 时扩展**仍然成功**（计数不参与放行），
   // 所以这个字段只用于展示，不能用它拦截
-  expand: { remain: "image_expand_num", noBlock: true },
+  expand: { remain: "image_expand_num", noBlock: true, free: true },
   bg: { remain: "background_free_num" },
-  dewatermark: { remain: "watermark_image_free_num" },
+  // 实测连跑 3 次，计数完全不动 → 不消耗免费次数
+  dewatermark: { remain: "watermark_image_free_num", free: true },
   erase: { remain: "object_refine_num" },
   colorize: { remain: "colorization_general_gift" },
   wrinkle: { remain: "remove_wrinkle_num" },
   mannequin: { remain: "ghost_model" },
   flatlay: { remain: "flat_lay" },
   translate: { remain: "image_translate_num" },
-  convert: { remain: "document_conversion_num" },
+  // 实测连跑 3 次，计数完全不动
+  convert: { remain: "document_conversion_num", free: true },
 };
 
 /** 多个候选字段取最大值：任一口径还有次数就不该被判成 0。 */
@@ -76,7 +82,20 @@ function maxValue(data, fields) {
   return best;
 }
 
+/** 该工具的计数字段是否与消耗无关（实测不扣次数）。 */
+export function isFreeTool(toolKey) {
+  return Boolean(TOOL_FIELDS[toolKey]?.free);
+}
+
+/** 单个工具的剩余次数：`总额 - 已用`，或直接取递减的计数字段。 */
 function toolRemain(data, spec) {
+  if (!spec) return { remain: undefined };
+  if (spec.total) {
+    const total = data[spec.total];
+    if (typeof total !== "number") return { remain: undefined };
+    const used = typeof data[spec.used] === "number" ? data[spec.used] : 0;
+    return { remain: Math.max(0, total - used), total, used };
+  }
   const remain = data[spec.remain];
   if (typeof remain !== "number") return { remain: undefined };
   return { remain };
@@ -146,7 +165,9 @@ export function preflight(quota, { kind, modelKey }) {
 
   if (remain === undefined) return { level: "ok", message: "额度未知，以接口返回为准" };
   // 有些工具的计数字段并不参与放行（实测 expand 计 0 次仍能出图），不能用它拦
-  if (kind === "tool" && TOOL_FIELDS[modelKey]?.noBlock) return { level: "ok", message: "", remain };
+  if (kind === "tool" && (TOOL_FIELDS[modelKey]?.noBlock || TOOL_FIELDS[modelKey]?.free)) {
+    return { level: "ok", message: "", remain };
+  }
   if (remain > 0) return { level: "ok", message: "", remain };
 
   if (kind === "model") {

@@ -11,7 +11,7 @@ test("计数上升时说明增加", () => {
 });
 
 test("计数没动时明确说未变化，而不是假装扣过", () => {
-  assert.equal(describeQuotaChange(10, 10), "（站点计数未变化）");
+  assert.match(describeQuotaChange(10, 10), /暂未更新/);
 });
 
 test("缺一侧数据时不瞎猜", () => {

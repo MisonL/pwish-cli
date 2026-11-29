@@ -23,6 +23,7 @@ import {
 import { log, say, json, cyan, green, yellow, dim, reset, setQuiet } from "./output.js";
 import { timestamp, safeName } from "./filename.js";
 import { PLANNED, plannedNotice } from "./planned.js";
+import { isFreeTool } from "./quota.js";
 import { sniffImageExt } from "./imagebytes.js";
 import { loadConfig, saveConfig, readCachedUser, writeCachedUser, UserError, CONFIG_PATH, userIdOfToken } from "./config.js";
 import { createClient, loginWithToken, ApiError } from "./api.js";
@@ -148,7 +149,7 @@ async function cmdWhoami(args) {
 }
 
 /** 计数字段不参与放行的工具（实测 0 次仍能出图），展示时加注说明。 */
-const NO_BLOCK_TOOLS = new Set(["expand"]);
+const NO_BLOCK_TOOLS = new Set(["expand", "convert", "dewatermark"]);
 
 const QUOTA_ROWS = [
   ["Gemini 3（电商模型 3.0）", "gemini-3"],
@@ -217,15 +218,25 @@ async function readQuota(client) {
 /** dry-run 时统一打印「打算做什么 + 要花几次额度」，不碰建任务接口。 */
 function showPlan({ action, steps, quota, kind, key, json: asJson = false }) {
   const remain = pickRemain(quota, kind, key);
+  // 实测不扣次数的工具（格式转换/去水印/扩图）如实报 0，不要吓用户说「预计消耗 N 次」
+  const free = kind === "tool" && isFreeTool(key);
+  const cost = free ? 0 : steps;
   if (asJson) {
-    json({ dryRun: true, action, steps, remain: remain ?? null, enough: remain === undefined ? null : steps <= remain });
+    const payload = { dryRun: true, action, steps, cost, remain: remain ?? null, enough: remain === undefined ? null : cost <= remain };
+    if (free) payload.free = true;
+    json(payload);
     return 0;
   }
   say(`${cyan}计划${reset} ${action}`);
-  say(`  预计消耗：${steps} 次${remain === undefined ? "" : `（当前剩余 ${remain} 次）`}`);
+  say(`  预计消耗：${free ? "0 次（实测该工具不扣次数）" : `${steps} 次`}${remain === undefined ? "" : `（当前剩余 ${remain} 次）`}`);
   if (remain !== undefined && steps > remain) say(`  ${yellow}! 额度不够，实际执行会被预检拦下${reset}`);
   say(`  ${dim}（--dry-run 不上传图片、不建任务；去掉该参数才真正执行）${reset}`);
   return 0;
+}
+
+/** 等待若干毫秒（额度接口有传播延迟，回读前用）。 */
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** 生成/处理前查一次额度，给出可读的预检结论。 */
@@ -252,11 +263,18 @@ async function checkQuota(client, { kind, key, label, force }) {
  */
 async function quotaAfterRun(client, { kind, key, label, before }) {
   try {
-    const quota = summarizeQuota(await freeCounts(client));
-    const remain =
-      kind === "tool" ? toolRemainOf(quota, key) : kind === "model" ? modelRemain(quota, key) : quota.designer[key];
-    if (remain === undefined) return null;
+    const readRemain = async () => {
+      const quota = summarizeQuota(await freeCounts(client));
+      return kind === "tool" ? toolRemainOf(quota, key) : kind === "model" ? modelRemain(quota, key) : quota.designer[key];
+    };
+    let remain = await readRemain();
     const prev = pickRemain(before, kind, key);
+    // 额度接口有传播延迟：刚跑完可能还是旧值，重读一次再下「未变化」的结论
+    if (typeof remain === "number" && typeof prev === "number" && remain === prev) {
+      await sleep(1800);
+      remain = await readRemain();
+    }
+    if (remain === undefined) return null;
     const note = describeQuotaChange(prev, remain);
     log(`${dim}额度：${label} 当前计数 ${remain} 次${note}${reset}`);
     return { remain, before: prev };
@@ -268,7 +286,8 @@ async function quotaAfterRun(client, { kind, key, label, before }) {
 /** 额度前后对比的说明文字：只有真的变了才说「消耗 N 次」。 */
 export function describeQuotaChange(prev, remain) {
   if (typeof prev !== "number" || typeof remain !== "number") return "";
-  if (prev === remain) return "（站点计数未变化）";
+  // 不能断言「没扣」：额度接口有传播延迟，刚跑完常读到旧值
+  if (prev === remain) return "（站点计数暂未更新，接口有延迟；本次是否消耗以站点为准）";
   const diff = prev - remain;
   return `（本次 ${diff > 0 ? "消耗" : "增加"} ${Math.abs(diff)}）`;
 }
@@ -320,7 +339,7 @@ async function cmdQuota(args) {
   for (const [label, key] of TOOL_ROWS) {
     const { remain } = quota.tools[key] || {};
     // 个别工具的计数不参与放行（实测 0 次也能用），别让「0」误导用户
-    const note = NO_BLOCK_TOOLS.has(key) ? `${dim}（不计次，0 也能用）${reset}` : "";
+    const note = NO_BLOCK_TOOLS.has(key) ? `${dim}（实测不扣次数）${reset}` : "";
     say(`  ${padDisplay(label, 28)} ${quotaCell(remain)}${note}`);
   }
 

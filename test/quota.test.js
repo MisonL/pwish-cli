@@ -26,7 +26,8 @@ test("summarizeQuota 归类模型 / 设计任务 / 工具", () => {
   assert.equal(modelRemain(q, "nano-banana-pro"), 2);
   assert.equal(q.designer.suite, 0);
   assert.equal(q.designer.detail, 1);
-  assert.equal(toolRemainOf(q, "cutout"), 10);
+  // 抠图的「剩余」= 总额 10 - 已用 2，总额字段是常量不能直接当剩余
+  assert.equal(toolRemainOf(q, "cutout"), 8);
   assert.equal(toolRemainOf(q, "colorize"), undefined);
 });
 
@@ -156,4 +157,32 @@ test("普通工具额度为 0 时仍然拦下（对照：幽灵模特真的会 C
     credits: { free: 0, allFree: 0, vipGeminiRemain: 0 },
   };
   assert.equal(preflight(quota, { kind: "tool", modelKey: "mannequin" }).level, "block");
+});
+
+test("实测不扣次数的工具（convert / dewatermark / expand）永远不拦", async () => {
+  const { preflight, isFreeTool } = await import("../src/quota.js");
+  for (const tool of ["convert", "dewatermark", "expand"]) {
+    assert.equal(isFreeTool(tool), true, `${tool} 应标记为不扣次数`);
+    const quota = {
+      membership: { isVip: false },
+      models: {},
+      designer: {},
+      tools: { [tool]: { remain: 0 } },
+      credits: { free: 0, allFree: 0, vipGeminiRemain: 0 },
+    };
+    assert.equal(preflight(quota, { kind: "tool", modelKey: tool }).level, "ok", `${tool} 不该被拦`);
+  }
+  assert.equal(isFreeTool("cutout"), false);
+});
+
+test("抠图/变清晰的剩余用「总额 - 已用」算（总额字段是常量）", async () => {
+  const { summarizeQuota, toolRemainOf } = await import("../src/quota.js");
+  const quota = summarizeQuota({
+    segmentation_login_num: 10,
+    segmentation_used_free_num: 4,
+    scale_login_num: 100,
+    scale_used_free_num: 4,
+  });
+  assert.equal(toolRemainOf(quota, "cutout"), 6, "抠图 10-4=6");
+  assert.equal(toolRemainOf(quota, "upscale"), 96, "变清晰 100-4=96");
 });
