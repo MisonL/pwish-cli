@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+## [0.20.8] - 2026-11-29
+
+### Tests
+
+- 新增 `test/json-purity.test.js`（5 条）：把「`--json` 时 stdout 只有一份 JSON」变成受测契约
+  - 覆盖 `models` / `quota` / `whoami` / `history` / `queue`
+  - 断言方式不只是「能解析」：还要求输出以 `{` 或 `[` 开头，混入提示文字会立刻失败
+- 顺带实测确认 `show` / `task --json` 也是纯净 JSON，`--quiet` 只保留结果行
+- 测试 194 → 199
+
 ## [0.20.7] - 2026-11-29
 
 ### 结论：套图额度字段已确认
