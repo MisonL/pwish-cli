@@ -15,7 +15,8 @@ const problems = [];
 function walk(dir) {
   const out = [];
   for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
-    const rel = path.join(dir, entry.name);
+    // 统一用 `/`：Windows 上 path.join 给的是反斜杠，会让后面 startsWith("src/") 之类的判断失效
+    const rel = `${dir}/${entry.name}`;
     if (entry.isDirectory()) out.push(...walk(rel));
     else if (entry.name.endsWith(".js")) out.push(rel);
   }
