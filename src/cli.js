@@ -1480,10 +1480,24 @@ async function cmdQueue(args) {
   const client = clientFromConfig(args.flags);
   const data = await queueStatus(client);
   if (args.flags.json) return json(data), 0;
+  const running = data?.running_list || [];
+  const queued = data?.queued_list || [];
   say(`状态: ${data?.task_queue_status || "unknown"}  运行中: ${data?.running_count ?? 0}  排队: ${data?.queued_count ?? 0}`);
-  for (const job of data?.running_list || []) {
-    say(`  ${job.message_id}  ${job.queue_status}/${job.dispatch_status}  ${(job.prompt || "").slice(0, 40)}`);
+  const describe = (job) => {
+    const id = job.message_id || job.task_id || job.id || "?";
+    const flags = [job.queue_status, job.dispatch_status].filter(Boolean).join("/");
+    return `  ${id}${flags ? `  ${flags}` : ""}  ${(job.prompt || "").slice(0, 40)}`;
+  };
+  if (running.length) {
+    say("运行中：");
+    for (const job of running) say(describe(job));
   }
+  // 排队列表是用户跑 queue 的主要原因——只给个数字等于没说
+  if (queued.length) {
+    say("排队中（按顺序）：");
+    for (const [i, job] of queued.entries()) say(`  ${i + 1}.${describe(job).trimStart()}`);
+  }
+  if (!running.length && !queued.length) say(`${dim}（当前没有运行中或排队的任务）${reset}`);
   return 0;
 }
 
