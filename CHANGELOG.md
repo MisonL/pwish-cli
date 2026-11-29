@@ -5,6 +5,21 @@
 
 ## [Unreleased]
 
+## [0.21.6] - 2026-11-29
+
+### Fixed（Windows 实跑后暴露）
+
+- **自检脚本在 Windows 上误报自己的 FIXME**：`walk()` 用 `path.join()` 拼出 `scripts\check.js`，
+  而排除判断写的是 `"scripts/check.js"`，于是把脚本里作为字面量出现的 FIXME 当成遗留问题。
+  路径统一按 `/` 拼
+- **格式检查在 Windows 上全红（9736 项）**：Windows runner 默认 `core.autocrlf=true`，
+  工作区变成 CRLF 而规则按 LF 写。新增 `.gitattributes`（`* text=auto eol=lf`，图片标 binary）
+
+### CI
+
+- Windows 任务从红到绿：**219 条测试在 windows-latest 全过**
+  （含路径分隔符、`npm.cmd`、权限位、临时目录、spawn 行为）
+
 ## [0.21.5] - 2026-11-29
 
 ### Fixed

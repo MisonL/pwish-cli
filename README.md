@@ -110,7 +110,8 @@ npm run test:watch
 `gen` 与**全部 14 个图片工具**的端到端链路（本地假服务，零网络）、
 文件名消毒、下载超时与图片魔数校验、
 OAuth 授权码/PKCE/CSRF/Host 防护、Snappy 解压与 varint 解码、CLI `--version`。
-**测试不产生任何 API 请求、不消耗额度。** CI（`.github/workflows/ci.yml`）在 Node 20 / 22 上跑同一套。
+**测试不产生任何 API 请求、不消耗额度。** CI（`.github/workflows/ci.yml`）在 Ubuntu 上跑 Node 20 / 22 / 24，
+另有独立的 **windows-latest** 任务跑同一套（路径分隔符、`npm.cmd`、文件权限位这些问题只有 Windows 能暴露）。
 
 | 文件 | 职责 |
 |---|---|
