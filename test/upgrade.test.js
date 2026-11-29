@@ -33,6 +33,7 @@ test("24 小时内不重复请求 registry", async (t) => {
   const res = await runUpgradeCheck({
     current: "0.20.10",
     cacheFile,
+    env: {},
     fetchImpl: fetchReturning("9.9.9", calls),
     install: () => assert.fail("不该重复安装同一版本"),
   });
@@ -46,6 +47,7 @@ test("发现新版本时后台安装，并提示「下次运行生效」", async
   const res = await runUpgradeCheck({
     current: "0.20.10",
     cacheFile,
+    env: {},
     fetchImpl: fetchReturning("0.21.0"),
     install: (v) => installed.push(v),
   });
@@ -62,6 +64,7 @@ test("同一版本安装失败过就不再反复尝试，改为提示手动升�
   const res = await runUpgradeCheck({
     current: "0.20.10",
     cacheFile,
+    env: {},
     fetchImpl: fetchReturning("0.21.0"),
     install: () => assert.fail("同一版本不重复安装"),
   });
@@ -74,6 +77,7 @@ test("已是最新版本时什么也不做", async (t) => {
   const res = await runUpgradeCheck({
     current: "0.20.10",
     cacheFile,
+    env: {},
     fetchImpl: fetchReturning("0.20.10"),
     install: () => assert.fail("不该安装"),
   });
@@ -86,6 +90,7 @@ test("registry 请求失败时静默，并记录 failedAt 供 1 小时后重试"
   const res = await runUpgradeCheck({
     current: "0.20.10",
     cacheFile,
+    env: {},
     fetchImpl: async () => {
       throw new Error("offline");
     },
