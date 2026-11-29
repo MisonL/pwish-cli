@@ -32,3 +32,21 @@ test("safeName 保留中文与常见符号", () => {
   assert.equal(safeName("白底主图"), "白底主图");
   assert.equal(safeName("main-v2 (1)"), "main-v2 (1)");
 });
+
+test("sanitizeName 只消毒不截断（保留时间戳等后缀）", async () => {
+  const { sanitizeName } = await import("../src/filename.js");
+  const long = `${"长".repeat(80)}-cutout-2026-11-29T06-51-55`;
+  const out = sanitizeName(long);
+  assert.ok(out.endsWith("-cutout-2026-11-29T06-51-55"), `后缀被截掉了：${out.slice(-30)}`);
+  assert.ok(out.includes("长"));
+  assert.equal(sanitizeName("a/b:c*d"), "a-b-c-d");
+});
+
+test("fitName 按字节裁剪并保留结尾（中文 3 字节）", async () => {
+  const { fitName } = await import("../src/filename.js");
+  const long = `${"超".repeat(100)}-cutout-2026-11-29T06-51-55`;
+  const out = fitName(long, 240);
+  assert.ok(Buffer.byteLength(out, "utf8") <= 240, "超出字节上限");
+  assert.ok(out.endsWith("-cutout-2026-11-29T06-51-55"), "结尾必须保留");
+  assert.equal(fitName("short", 240), "short");
+});

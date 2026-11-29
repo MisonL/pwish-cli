@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { UserError } from "./config.js";
 import { netFetch } from "./net.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -44,7 +45,11 @@ export async function uploadFile(client, file, prefix = "pub/tasks/input/llm_cha
   const abs = path.resolve(file);
   const stat = fs.statSync(abs);
   if (!stat.isFile()) throw new Error(`不是文件：${abs}`);
-  if (stat.size > 20 * 1024 * 1024) throw new Error(`文件超过 20MB：${abs}`);
+  // 本地上限：文件的边界问题属于「输入不可用」，退出码按 2 报，不要混成任务失败
+  if (stat.size > 20 * 1024 * 1024) {
+    const mb = (stat.size / 1024 / 1024).toFixed(1);
+    throw new UserError(`文件 ${mb}MB 超过 20MB 上限：${abs}\n可以先压缩/裁剪再上传`, "FILE_TOO_LARGE");
+  }
 
   const memoKey = `${prefix}|${abs}|${stat.size}|${stat.mtimeMs}`;
   const cached = uploadMemo.get(memoKey);

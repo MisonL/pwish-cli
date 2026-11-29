@@ -23,6 +23,7 @@ import {
 import { log, say, json, cyan, green, yellow, dim, reset, setQuiet } from "./output.js";
 import { timestamp, safeName } from "./filename.js";
 import { PLANNED, plannedNotice } from "./planned.js";
+import { sniffImageExt } from "./imagebytes.js";
 import { loadConfig, saveConfig, readCachedUser, writeCachedUser, UserError, CONFIG_PATH, userIdOfToken } from "./config.js";
 import { createClient, loginWithToken, ApiError } from "./api.js";
 import { startAuthServer, openBrowser } from "./auth-server.js";
@@ -446,6 +447,53 @@ function concurrencyOf(args) {
   return numberFlag(args.flags.concurrency, { flag: "--concurrency", min: 1, max: 4, integer: true, fallback: 1 });
 }
 
+/**
+ * 上传前的本地体检：能在本地拦下的问题就不要传上去再让服务端拒绝。
+ *
+ * 实测：伪造内容的 `fake.png` 能**上传成功**（OSS 不校验内容），随后在建任务时才报
+ * `-1 could not parse image data`。也就是说坏文件只会白花带宽，不扣额度，但用户等待时间
+ * 和错误信息都不友好。这里做两件事：
+ *  - 0 字节：直接报错（百分之百无效）
+ *  - 魔数不认识：只提醒不拦截（TIFF/HEIC 等站点能收的格式不在我们白名单里）
+ */
+export function precheckImages(files) {
+  const fatal = [];
+  const warnings = [];
+  for (const file of files) {
+    const name = path.basename(file);
+    let size = 0;
+    try {
+      size = fs.statSync(file).size;
+    } catch {
+      fatal.push(`${name}：无法读取`);
+      continue;
+    }
+    if (size === 0) {
+      fatal.push(`${name}：文件是空的（0 字节）`);
+      continue;
+    }
+    let head = Buffer.alloc(0);
+    try {
+      const fd = fs.openSync(file, "r");
+      const buf = Buffer.alloc(16);
+      const bytes = fs.readSync(fd, buf, 0, 16, 0);
+      fs.closeSync(fd);
+      head = buf.subarray(0, bytes);
+    } catch {
+      /* 读不了开头就交给服务端判断 */
+    }
+    if (head.length && !sniffImageExt(head)) {
+      warnings.push(`${name}：开头字节不像常见图片格式（png/jpeg/webp/gif/bmp），仍会尝试上传`);
+    }
+  }
+  if (fatal.length) {
+    throw new UserError(`有 ${fatal.length} 个文件无法处理：\n  ${fatal.join("\n  ")}`, "BAD_INPUT");
+  }
+  for (const w of warnings.slice(0, 3)) log(`${yellow}! ${w}${reset}`);
+  if (warnings.length > 3) log(`${yellow}! 另有 ${warnings.length - 3} 个文件格式存疑${reset}`);
+  return files;
+}
+
 /** 由命令行参数拼出某个工具的运行参数（单图与批量共用）。 */
 function toolOptions(name, args, image) {
   const opts = { file: image, timeoutMs: timeoutMsOf(args, 600) };
@@ -559,6 +607,8 @@ async function cmdTool(name, args) {
   for (const f of imageList.length ? imageList : [image]) {
     if (!fs.existsSync(f)) throw new UserError(`文件不存在：${f}`, "NO_FILE");
   }
+  // 单图同样体检：0 字节直接拦，魔数不认识只提醒
+  precheckImages(imageList.length ? imageList : [image]);
 
   const opts = toolOptions(name, args, image);
   if (name === "whitebg") {
@@ -677,7 +727,7 @@ async function cmdBatch(args) {
   }
   const parts = args._.slice(2);
   if (!parts.length) throw new UserError("用法：pwish batch cutout ./photos -o out/cut", "NO_INPUT");
-  const inputs = collectInputs(parts);
+  const inputs = precheckImages(collectInputs(parts));
   if (!inputs.length) throw new UserError("没有找到可处理的图片", "NO_INPUT");
 
   // 参数校验先于联网：非法 --concurrency 不该等到额度检查之后才报
@@ -842,7 +892,7 @@ async function cmdGenBatch(args) {
 
   const parts = args._.slice(2);
   if (!parts.length) throw new UserError("用法：pwish batch gen ./photos --prompt \"白底商品图\"", "NO_INPUT");
-  const inputs = collectInputs(parts);
+  const inputs = precheckImages(collectInputs(parts));
   if (!inputs.length) throw new UserError("没有找到可处理的图片", "NO_INPUT");
 
   const promptFileLines = args.flags["prompt-file"]

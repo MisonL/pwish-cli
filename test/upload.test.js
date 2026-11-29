@@ -174,3 +174,25 @@ test("上传缓存有上限，长跑批量任务不会无限增长", async () =>
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("超过 20MB 的文件按输入错误抛出（UserError，退出码 2）", async () => {
+  const { uploadFiles } = await import("../src/upload.js");
+  const { UserError } = await import("../src/config.js");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-big-"));
+  const file = path.join(dir, "big.png");
+  // 稀疏大文件：不真的写 25MB 到磁盘
+  const fd = fs.openSync(file, "w");
+  fs.ftruncateSync(fd, 25 * 1024 * 1024);
+  fs.closeSync(fd);
+  try {
+    await assert.rejects(
+      () => uploadFiles({ request: async () => assert.fail("不应发起上传") }, [file]),
+      (err) => err instanceof UserError && err.code === "FILE_TOO_LARGE" && /25\.0MB/.test(err.message),
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

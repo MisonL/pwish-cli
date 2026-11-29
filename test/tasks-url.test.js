@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { assertSafeUrl } from "../src/tasks.js";
 
@@ -77,6 +80,25 @@ test("downloadImage 遇到 HTTP 200 的 XML 错误体不会落盘", async () => 
     assert.deepEqual(fs.readdirSync(dir), [], "错误体不能被写成图片文件");
   } finally {
     globalThis.fetch = realFetch;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("downloadImage 对超长文件名保留时间戳后缀，避免两次运行互相覆盖", async () => {
+  const { downloadImage } = await import("../src/tasks.js");
+  const { setFetch, resetFetch } = await import("../src/net.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-long-"));
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  setFetch(async () => ({ ok: true, status: 200, arrayBuffer: async () => png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) }));
+  try {
+    const base = `${"超".repeat(80)}-cutout-2026-11-29T06-51-55`;
+    const a = await downloadImage("https://x.aliyuncs.com/a.png", dir, base, ".png");
+    const b = await downloadImage("https://x.aliyuncs.com/a.png", dir, `${base}-b`, ".png");
+    assert.notEqual(a.file, b.file, "不同基名必须落成不同文件");
+    assert.match(path.basename(a.file), /cutout-2026-11-29T06-51-55\.png$/, "时间戳后缀不能丢");
+    assert.ok(Buffer.byteLength(path.basename(a.file), "utf8") <= 255);
+  } finally {
+    resetFetch();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

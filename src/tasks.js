@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { netFetch } from "./net.js";
-import { safeName } from "./filename.js";
+import { sanitizeName, fitName } from "./filename.js";
 import { assertImageBytes } from "./imagebytes.js";
 import path from "node:path";
 import { ApiError } from "./api.js";
@@ -167,8 +167,10 @@ export async function downloadImage(url, outDir, basename, fallbackExt = ".png",
   fs.mkdirSync(outDir, { recursive: true });
   const safeUrl = assertSafeUrl(url);
   const ext = extFromUrl(safeUrl, fallbackExt);
-  // basename 可能含服务端给的 scene/task 片段，落盘前统一消毒，避免路径穿越
-  const file = path.join(outDir, `${safeName(basename)}${ext}`);
+  // basename 可能含服务端给的 scene/task 片段，落盘前统一消毒，避免路径穿越。
+  // 这里**不能**再用 safeName 的 80 字截断：basename 已含「工具名-时间戳」后缀，
+  // 长文件名会把时间戳截掉，两次运行就写同一个文件（静默覆盖）。
+  const file = path.join(outDir, `${fitName(sanitizeName(basename))}${ext}`);
   let res;
   try {
     res = await netFetch(safeUrl, { signal: AbortSignal.timeout(timeoutMs) });
