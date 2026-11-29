@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { CODE_TTL_MS, createPkce, verifyChallenge, newState, isValidToken, startAuthServer, base64url } from "../src/auth-server.js";
+import { CODE_TTL_MS, newState, isValidToken, startAuthServer, base64url } from "../src/auth-server.js";
 
 const TOKEN = "v2,10000001,482,0123456789abcdef0123456789abcdef";
 
@@ -15,16 +15,6 @@ async function openPage(auth) {
   assert.equal(res.status, 200);
   return res;
 }
-
-test("PKCE S256 challenge 正确且可校验", () => {
-  const { verifier, challenge, method } = createPkce();
-  assert.equal(method, "S256");
-  assert.equal(challenge.length, 43);
-  assert.ok(verifyChallenge(verifier, challenge));
-  assert.ok(!verifyChallenge("wrong", challenge));
-  assert.ok(!verifyChallenge(verifier, "wrong"));
-  assert.ok(!verifyChallenge("", ""));
-});
 
 test("state 随机且每次不同", () => {
   assert.notEqual(newState(), newState());

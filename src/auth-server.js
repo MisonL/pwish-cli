@@ -7,15 +7,17 @@ import { loginWithPassword, requestWechatQr, pollWechatQr, LoginError } from "./
 /**
  * 本机授权服务：既提供自建登录页，也承担 OAuth 2.0 授权端点的职责。
  *
- * 流程（RFC 6749 授权码 + RFC 7636 PKCE + RFC 8252 loopback）：
- *   1. CLI 起服务，生成 state 与 PKCE 对，打开 /authorize
+ * 流程（参考 RFC 6749 授权码 + RFC 8252 loopback 的形态）：
+ *   1. CLI 起服务，生成一次性 state，打开 /authorize
  *   2. 用户在页面上用佐糖账号登录（微信扫码 / 手机号或邮箱 + 密码）
  *   3. 页面把凭据交给本机服务 → 服务向官方接口换取 api_token
  *   4. 服务签发一次性授权码，浏览器跳到 /callback?code&state
- *   5. CLI 校验 state 与 PKCE 后收下 token
+ *   5. CLI 校验 state 后收下 token
  *
- * 安全约束：只监听 127.0.0.1、校验 Host 防 DNS rebinding、state 一次性、
- * 授权码 60 秒且单次使用、token 只经 POST body 与内存传递，不写日志。
+ * 不实现 PKCE：授权码的「客户端」就是同一个进程，持有 verifier 的也是它，
+ * 自签自验没有任何防护价值（只会让文档看起来比实际更安全）。真实防线是：
+ * 只监听 127.0.0.1、Host 校验防 DNS rebinding、state 一次性、授权码 60 秒单次、
+ * POST 同源 + JSON、UA 绑定、token 只经内存与 0600 文件传递且不写日志。
  */
 
 export const CODE_TTL_MS = 60_000;
@@ -23,20 +25,6 @@ const TOKEN_PATTERN = /^v2,\d+,\d+,[0-9a-fA-F]{16,}$/;
 
 export function base64url(buf) {
   return Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-export function createPkce() {
-  const verifier = base64url(crypto.randomBytes(32));
-  const challenge = base64url(crypto.createHash("sha256").update(verifier).digest());
-  return { verifier, challenge, method: "S256" };
-}
-
-export function verifyChallenge(verifier, challenge) {
-  if (!verifier || !challenge) return false;
-  const computed = base64url(crypto.createHash("sha256").update(verifier).digest());
-  const a = Buffer.from(computed);
-  const b = Buffer.from(challenge);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 export function newState() {
@@ -101,9 +89,8 @@ export function startAuthServer({
   codeTtlMs = CODE_TTL_MS, // 仅测试注入用：验证过期分支
   pollQr = pollWechatQr, // 仅测试注入用：避免用例依赖上游网络
 } = {}) {
-  const pkce = createPkce();
   let state = newState(); // 交接成功后置空：state 是一次性的
-  const codes = new Map(); // code -> { token, challenge, expiresAt }
+  const codes = new Map(); // code -> { token, expiresAt }
   let qrCache = null; // { hashKey, qrUrl, at }
   let settled = false;
 
@@ -124,7 +111,7 @@ export function startAuthServer({
 
   const issueCode = (token) => {
     const code = base64url(crypto.randomBytes(32));
-    codes.set(code, { token, challenge: pkce.challenge, expiresAt: Date.now() + codeTtlMs });
+    codes.set(code, { token, expiresAt: Date.now() + codeTtlMs });
     return code;
   };
 
@@ -134,7 +121,6 @@ export function startAuthServer({
     codes.delete(code);
     // 用 >= ：TTL 为 0 时应立即过期，而不是「同一毫秒内仍可用」
     if (Date.now() >= entry.expiresAt) return { error: "授权码已过期" };
-    if (!verifyChallenge(pkce.verifier, entry.challenge)) return { error: "PKCE 校验失败" };
     return { token: entry.token };
   };
 
@@ -409,8 +395,7 @@ export function startAuthServer({
       origin = `http://${host}:${actual}`;
       const authorizeUrl =
         `${origin}/authorize?response_type=code&client_id=pwish-cli` +
-        `&state=${encodeURIComponent(state)}` +
-        `&code_challenge=${encodeURIComponent(pkce.challenge)}&code_challenge_method=S256`;
+        `&state=${encodeURIComponent(state)}`;
       resolve({
         port: actual,
         origin,

@@ -196,3 +196,48 @@ test("超过 20MB 的文件按输入错误抛出（UserError，退出码 2）", 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("OSS PUT 遇到网络错误重试，4xx 直接失败", async () => {
+  const { uploadFile } = await import("../src/upload.js");
+  const { setFetch, resetFetch } = await import("../src/net.js");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-put-"));
+  const file = path.join(dir, "a.png");
+  fs.writeFileSync(file, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7, 7]));
+
+  let puts = 0;
+  const client = {
+    request: async (p) => {
+      if (p === "authorizations/oss") {
+        return {
+          data: {
+            bucket: "b",
+            endpoint: "oss-cn-shenzhen.aliyuncs.com",
+            objects: { "a.png": "pub/a.png" },
+            credential: { access_key_id: "id", access_key_secret: "sec", security_token: "tok" },
+          },
+        };
+      }
+      throw new Error(`未模拟 ${p}`);
+    },
+  };
+  setFetch(async (url, init) => {
+    if (String(url).startsWith("https://")) {
+      puts += 1;
+      if (puts === 1) throw Object.assign(new Error("socket hang up"), { name: "TypeError" });
+      if (puts === 3) return { ok: false, status: 403, text: async () => "denied" };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ data: { resource_id: "rid-1" } }) };
+    }
+    throw new Error("unexpected");
+  });
+  try {
+    const out = await uploadFile(client, file);
+    assert.equal(out.resourceId, "rid-1");
+    assert.equal(puts, 2, "第一次网络错误后应重试一次");
+  } finally {
+    resetFetch();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

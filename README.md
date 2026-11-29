@@ -39,7 +39,7 @@ pwish suite -i ./mug.jpg --selling "白瓷马克杯 350ml" --scenes main,selling
 | **批量处理** | 对一个目录里的图片批量跑同一个工具或批量生图，逐张报告成败 |
 | **成本预估** | `--dry-run` 只报告计划与预计消耗，不上传、不建任务、不扣额度 |
 | **结果管理** | 任务查询、历史会话、队列状态、过期链接重下 |
-| **零依赖** | 只用 Node 内置模块，含 LevelDB/Snappy 与 PKCE 的自实现 |
+| **零依赖** | 只用 Node 内置模块，含 LevelDB/Snappy 的自实现 |
 | **小体积** | npm 包约 79 kB（截图留在仓库不进包，CI 有体积上限守卫） |
 
 ## 安装
@@ -104,7 +104,7 @@ npm i -g pwish-cli@latest        # 手动升级
 ```bash
 npm run verify   # = check + format:check + test + pack:size（与 CI 四步一致）
 npm run check    # 自检：语法 / 未使用 import / 硬编码凭证 / 输出层规范
-npm test         # node --test，241 个用例
+npm test         # node --test，242 个用例
 npm run test:watch
 ```
 
@@ -112,7 +112,7 @@ npm run test:watch
 退出码契约（未登录 3 / 参数错 2）、URL 白名单、帮助与工具表一致性、轮询容错、
 `gen` 与**全部 14 个图片工具**的端到端链路（本地假服务，零网络）、
 文件名消毒、下载超时与图片魔数校验、
-OAuth 授权码/PKCE/CSRF/Host 防护、Snappy 解压与 varint 解码、CLI `--version`。
+OAuth 形态的一次性授权码、同源/Host 防护、Snappy 解压与 varint 解码、CLI `--version`。
 **测试不产生任何 API 请求、不消耗额度。** CI（`.github/workflows/ci.yml`）在 Ubuntu 上跑 Node 20 / 22 / 24，
 另有独立的 **windows-latest** 任务跑同一套（路径分隔符、`npm.cmd`、文件权限位这些问题只有 Windows 能暴露）。
 
@@ -123,7 +123,7 @@ OAuth 授权码/PKCE/CSRF/Host 防护、Snappy 解压与 varint 解码、CLI `--
 | `src/tasks.js` | 建会话 / 建任务 / 批量轮询 / 下载 / 历史 / 队列 |
 | `src/suite.js` | 电商套图两步流程（AI 写提示词 → 批量出图） |
 | `src/models.js` | **模型表、比例尺寸表、场景表、payload 构造（改版时的主要改点）** |
-| `src/auth-server.js` | 本机授权服务：登录页 + OAuth 授权码 + PKCE |
+| `src/auth-server.js` | 本机授权服务：登录页 + 一次性授权码（loopback） |
 | `src/passport.js` | 官方账号登录接口客户端（扫码 / 密码） |
 | `src/login-page.js` | 自建登录页与结果页（对齐官网视觉） |
 | `src/args.js` / `src/output.js` | 参数解析 / 输出与着色（stdout/stderr 分离） |

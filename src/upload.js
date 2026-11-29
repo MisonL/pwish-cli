@@ -113,19 +113,40 @@ async function performUpload(client, abs, prefix) {
     secret: data.credential.access_key_secret,
   });
 
-  const res = await netFetch(`https://${host}/${key}`, {
-    signal: AbortSignal.timeout(180_000), // 大图上传可能慢，但必须有上限
-    method: "PUT",
-    headers: {
-      "Content-Type": mime,
-      Authorization: `OSS ${data.credential.access_key_id}:${signature}`,
-      ...ossHeaders,
-    },
-    body,
-  });
-  const text = await res.text();
-  if (!res.ok) {
-    throw new Error(`OSS 上传失败 HTTP ${res.status}：${text.slice(0, 300)}`);
+  // 同 key、同签名、同 x-oss-date → PUT 天然幂等，网络抖动重试是安全的。
+  // 之前一次 ECONNRESET 就让整批上传（已经拿到 STS 的那批）报废。
+  const putOnce = async () => {
+    const res = await netFetch(`https://${host}/${key}`, {
+      signal: AbortSignal.timeout(180_000), // 大图上传可能慢，但必须有上限
+      method: "PUT",
+      headers: {
+        "Content-Type": mime,
+        Authorization: `OSS ${data.credential.access_key_id}:${signature}`,
+        ...ossHeaders,
+      },
+      body,
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      const err = new Error(`OSS 上传失败 HTTP ${res.status}：${text.slice(0, 300)}`);
+      err.status = res.status;
+      throw err;
+    }
+    return text;
+  };
+
+  let text;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      text = await putOnce();
+      break;
+    } catch (err) {
+      const status = Number(err.status ?? 0);
+      // 4xx 是签名/权限问题，重试没有意义；网络错误与 5xx 才重试
+      const retryable = status === 0 || status >= 500;
+      if (!retryable || attempt >= 2) throw err;
+      await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+    }
   }
 
   let parsed;

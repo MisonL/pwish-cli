@@ -13,7 +13,7 @@ const TOKEN = "v2,10000001,482,0123456789abcdef0123456789abcdef";
  * 本地假服务：把生成链路（建任务 → 批量查询）截住，
  * 这样 CLI 的端到端行为（参数、payload、轮询、输出、退出码）都能在零网络下验证。
  */
-async function startFakeApi({ tasks = "ok" } = {}) {
+async function startFakeApi({ tasks = "ok", failCreateAt = 0 } = {}) {
   const calls = [];
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
@@ -30,7 +30,16 @@ async function startFakeApi({ tasks = "ok" } = {}) {
       if (url.pathname === "/image/conversations" && req.method === "POST") {
         return send({ status: 200, data: { conversation_id: "conv-1" } });
       }
+      // 额度接口：不满额，避免预检把整条命令拦在出网之前
+      if (url.pathname === "/vips/all-free-counts") {
+        return send({ status: 200, data: { llm_chat_num_gm30: 5, free_point: 0, all_free_point: 0 } });
+      }
       if (url.pathname === "/tasks/login/image-messages" && req.method === "POST") {
+        const created = calls.filter((c) => c.path === "/tasks/login/image-messages").length;
+        if (failCreateAt && created === failCreateAt) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          return res.end(JSON.stringify({ status: 15546, message: "insufficient VIP balance" }));
+        }
         return send({ status: 200, data: { task_id: `t-${calls.length}` } });
       }
       if (url.pathname === "/tasks/login/image-messages/batch") {
@@ -147,4 +156,21 @@ test("waitForTasks：state<0 即使带 progress=100 与 answer 也算失败", as
   };
   const done = await waitForTasks(fakeClient, ["t-fail"], { intervalMs: 1, timeoutMs: 2000 });
   assert.equal(done.get("t-fail").failed, true);
+});
+
+test("-n 3 时第 2 张创建失败：第 1 张仍然等待并下载（已扣额度的任务不丢）", async (t) => {
+  const api = await startFakeApi({ failCreateAt: 2 });
+  t.after(() => api.close());
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), "pw-n-"));
+  t.after(() => fs.rmSync(out, { recursive: true, force: true }));
+
+  const res = await runCLI(["gen", "一只杯子", "-n", "3", "-o", out, "--json"], { PWISH_API_BASE: api.url });
+
+  // 第 1 张下载在假服务里必然 404（OSS 域名不在假服务范围）→ 7=部分成功，关键是任务没丢
+  assert.ok([1, 7].includes(res.code), `退出码应为 1 或 7，实际 ${res.code}`);
+  const payload = JSON.parse(res.stdout);
+  assert.equal(payload.taskIds.length, 1, "只成功创建 1 个任务");
+  assert.equal(payload.images.length, 1, "已创建的任务必须继续轮询并拿到结果");
+  assert.match(res.stderr, /创建失败/, "要告诉用户第几张没建成");
+  assert.match(res.stderr, /已创建|继续等待/, "要说明已创建的任务仍在跑");
 });

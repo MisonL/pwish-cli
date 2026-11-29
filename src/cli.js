@@ -79,7 +79,7 @@ async function oauthLogin(args) {
     throw new UserError(`无法启动本机授权服务：${err.message}`, "AUTH_SERVER_FAILED");
   }
   log(`${cyan}已启动本机授权服务${reset} http://127.0.0.1:${auth.port}`);
-  log(`${dim}OAuth 2.0 授权码 + PKCE(S256) · 仅监听 127.0.0.1 · 等待上限 ${Math.round(timeoutMs / 60000)} 分钟${reset}`);
+  log(`${dim}一次性授权码（OAuth 形态）· 仅监听 127.0.0.1 · 等待上限 ${Math.round(timeoutMs / 60000)} 分钟${reset}`);
   log("");
 
   const opened = args.flags["no-open"] ? false : await openBrowser(auth.authorizeUrl);
@@ -941,10 +941,26 @@ async function runGenOnce(client, { prompt, image, conversationId, model, ratio,
     pattern,
     format,
   });
+  // 逐个建任务：中途失败绝不能丢掉前面已经扣过额度的 task_id——
+  // 那些任务在服务端已经存在，丢掉就等于「钱花了、图没了」。
   const taskIds = [];
+  const createErrors = [];
   for (let i = 0; i < count; i += 1) {
-    const created = await createImageMessage(client, payload);
-    taskIds.push(created.task_id);
+    try {
+      const created = await createImageMessage(client, payload);
+      taskIds.push(created.task_id);
+    } catch (err) {
+      createErrors.push(err);
+      break; // 额度/限流类错误继续建只会更糟
+    }
+  }
+  if (!taskIds.length) throw createErrors[0];
+  if (createErrors.length) {
+    log(
+      `${yellow}! 第 ${taskIds.length + 1} 张创建失败：${createErrors[0].message}\n` +
+        `  已创建的 ${taskIds.length} 个任务会继续等待并下载（task_id 见下）${reset}`,
+    );
+    for (const id of taskIds) log(`${dim}  ${id}${reset}`);
   }
   const done = await waitForTasks(client, taskIds, { timeoutMs });
   const saved = [];
@@ -1195,10 +1211,24 @@ async function cmdGen(args) {
   });
 
   const tasks = [];
+  const createErrors = [];
   for (let i = 0; i < count; i += 1) {
-    const created = await createImageMessage(client, payload);
-    tasks.push(created.task_id);
-    log(`${dim}已提交 ${i + 1}/${count} · task ${created.task_id}`);
+    try {
+      const created = await createImageMessage(client, payload);
+      tasks.push(created.task_id);
+      log(`${dim}已提交 ${i + 1}/${count} · task ${created.task_id}`);
+    } catch (err) {
+      // 已提交的任务继续跑：丢掉 task_id 等于丢掉已扣的额度
+      createErrors.push(err);
+      break;
+    }
+  }
+  if (!tasks.length) throw createErrors[0];
+  if (createErrors.length) {
+    log(
+      `${yellow}! 第 ${tasks.length + 1} 张创建失败：${createErrors[0].message}；` +
+        `已提交的 ${tasks.length} 个任务继续等待${reset}`,
+    );
   }
 
   log(`${dim}等待生成（模型 ${model.key}，比例 ${ratio}，${sizeName}，${pattern}）…`);
@@ -1242,6 +1272,8 @@ async function cmdGen(args) {
     json({
       conversationId: conversations,
       model: model.key,
+      // 建任务中途失败时，已创建的任务也要能被用户拿回去重取
+      taskIds: results.map((r) => r.taskId),
       prompt,
       images: results.flatMap((r) => r.images.map((img) => ({ taskId: r.taskId, url: img.url, file: downloaded.find((d) => d.file.includes(r.taskId.slice(0, 8)))?.file || null }))),
       files: downloaded.map((d) => d.file),
