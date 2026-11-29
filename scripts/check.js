@@ -84,7 +84,10 @@ for (const file of [...files, "LICENSE", "README.md", "CHANGELOG.md", "VERSIONIN
   const ownerOnly = (mode & 0o044) === 0;
   const isBin = file.startsWith("bin/");
   if (ownerOnly) problems.push(`${file}: 权限 ${mode.toString(8)} 只有属主能读，打包后装给别人会读不到`);
-  if (isBin && (mode & 0o111) === 0) problems.push(`${file}: 可执行入口缺少执行位`);
+  // Windows 没有 POSIX 执行位（mode 恒为 0666），这条只在类 Unix 上有意义
+  if (isBin && process.platform !== "win32" && (mode & 0o111) === 0) {
+    problems.push(`${file}: 可执行入口缺少执行位`);
+  }
 }
 
 if (problems.length) {
