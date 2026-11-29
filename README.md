@@ -88,7 +88,8 @@ npm i -g pwish-cli@latest        # 手动升级
 
 行为约定：
 
-- 每个版本只尝试安装一次；权限不足导致失败时，下次只提示「可手动升级」，不会反复尝试
+- 每个版本只尝试安装一次；权限不足 / 找不到 npm 时在当次提示「可手动升级」，之后静默
+- 安装启动失败**不会**改变命令本身的退出码，也不会打印崩溃堆栈
 - 离线 / registry 不可用 / 超时一律**静默忽略**，不影响命令本身，1 小时后重试
 - 检查与安装都在命令**跑完之后**进行，不拖慢正常执行；stdout 不会被提示污染
 - `--version` / `help` / `models` / `skill` / `logout` 这类瞬时命令跳过检查（不为查版本多等一次网络）
@@ -99,7 +100,7 @@ npm i -g pwish-cli@latest        # 手动升级
 ```bash
 npm run verify   # = npm run check + npm test（CI 同一套）
 npm run check    # 自检：语法 / 未使用 import / 硬编码凭证 / 输出层规范
-npm test         # node --test，214 个用例
+npm test         # node --test，217 个用例
 npm run test:watch
 ```
 
