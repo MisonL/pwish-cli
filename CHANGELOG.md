@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+## [0.21.5] - 2026-11-29
+
+### Fixed
+
+- 测试不再假设 POSIX 环境：`/tmp` 硬编码改为 `os.tmpdir()`，文件权限 `0600` 断言在
+  Windows 上跳过（Windows 没有 POSIX 权限位）
+
+### CI
+
+- **新增 `windows-latest` 任务**。之前只在 `ubuntu-latest` 上跑，导致
+  「`spawn("npm")` 在 Windows 必 ENOENT」「升级缓存退到当前目录」这类问题永远暴露不出来
+
 ## [0.21.4] - 2026-11-29
 
 ### Fixed（Windows 兼容）

@@ -187,8 +187,9 @@ test("默认缓存路径用 os.homedir()，不依赖 HOME 环境变量（Windows
       path.join(os.homedir(), ".config", "pwish", "update.json"),
       "没有 HOME 时不能退化成当前目录",
     );
-    process.env.PWISH_CONFIG_DIR = "/tmp/pw-cfg-test";
-    assert.equal(defaultCacheFile(), "/tmp/pw-cfg-test/update.json");
+    const cfgDir = path.join(os.tmpdir(), "pw-cfg-test");
+    process.env.PWISH_CONFIG_DIR = cfgDir;
+    assert.equal(defaultCacheFile(), path.join(cfgDir, "update.json"));
   } finally {
     if (savedHome !== undefined) process.env.HOME = savedHome;
     if (savedDir !== undefined) process.env.PWISH_CONFIG_DIR = savedDir;

@@ -22,8 +22,11 @@ test("saveConfig/loadConfig 往返，且文件权限 0600", () => {
   assert.equal(cfg.token, "v2,10000003,482,abc");
   assert.equal(cfg.outDir, "out-test");
   assert.equal(cfg.productId, 482);
-  const mode = fs.statSync(CONFIG_PATH).mode & 0o777;
-  assert.equal(mode.toString(8), "600");
+  if (process.platform !== "win32") {
+    // Windows 没有 POSIX 权限位，这里只验证 POSIX 平台
+    const mode = fs.statSync(CONFIG_PATH).mode & 0o777;
+    assert.equal(mode.toString(8), "600");
+  }
 });
 
 test("环境变量覆盖配置文件", () => {

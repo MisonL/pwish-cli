@@ -50,7 +50,7 @@ test("resultUrls 去重", () => {
 });
 
 test("convertFormat 拒绝不支持的格式（不发起网络请求）", async () => {
-  await assert.rejects(() => convertFormat({}, { file: "/tmp/x.png", format: "tiff" }), /不支持的格式/);
+  await assert.rejects(() => convertFormat({}, { file: "x.png", format: "tiff" }), /不支持的格式/);
 });
 
 test("convertFormat 接受常见格式别名（jpeg → jpg），且真的把 jpg 发出去", async () => {

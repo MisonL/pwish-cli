@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "../src/args.js";
 
@@ -45,9 +46,9 @@ test("CLI --version 输出版本号", () => {
 });
 
 test("skill 相关 flag 解析正确", () => {
-  const a = parseArgs(["skill", "--install", "--dir", "/tmp/skills"]);
+  const a = parseArgs(["skill", "--install", "--dir", path.join(os.tmpdir(), "skills")]);
   assert.equal(a.flags.install, true);
-  assert.equal(a.flags.dir, "/tmp/skills");
+  assert.equal(a.flags.dir, path.join(os.tmpdir(), "skills"));
 });
 
 test("CLI skill --install 复制内置 skill 到指定目录", async () => {

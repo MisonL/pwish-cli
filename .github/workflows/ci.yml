@@ -25,3 +25,22 @@ jobs:
         run: npm test
       - name: 包体积
         run: npm run pack:size
+
+  # Windows 单独跑一遍：npm 是 npm.cmd、没有 POSIX 权限位、路径分隔符不同，
+  # 这些问题在 Linux runner 上永远暴露不出来
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 自检
+        run: npm run check
+      - name: 格式
+        run: npm run format:check
+      - name: 测试
+        run: npm test
+        env:
+          PWISH_NO_AUTO_UPGRADE: "1"
