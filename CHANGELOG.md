@@ -5,6 +5,24 @@
 
 ## [Unreleased]
 
+## [0.21.4] - 2026-11-29
+
+### Fixed（Windows 兼容）
+
+- **自动升级在 Windows 上永远起不来**：Windows 的 npm 是可执行脚本 `npm.cmd`，
+  `spawn("npm", …)` 直接 ENOENT。现在按平台选择命令名（`npm.cmd` / `npm`）
+- **升级缓存在 Windows 上会落到当前目录**：原来读 `HOME`，Windows 只有 `USERPROFILE`，
+  于是退化成 `process.cwd()/.config`。改用 `os.homedir()`，与配置目录同一套解析
+- 后台安装加 `windowsHide`，避免 Windows 上弹出控制台窗口
+
+### Docs
+
+- README 自动升级一节标注 Windows 下的行为
+
+### Tests
+
+- 新增 2 条（217 → 219）：平台命令名选择、缓存路径不依赖 `HOME`
+
 ## [0.21.3] - 2026-11-29
 
 ### Docs

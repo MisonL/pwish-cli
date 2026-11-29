@@ -9,12 +9,18 @@
  *  - `PWISH_NO_AUTO_UPGRADE=1` / CI 环境 / `npx` 临时运行 时不启用
  */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const pkg = require("../package.json");
+
+/** Windows 上 npm 是 `npm.cmd`，直接 spawn("npm") 会 ENOENT。 */
+export function npmCommand(platform = process.platform) {
+  return platform === "win32" ? "npm.cmd" : "npm";
+}
 
 const CHECK_TTL_MS = 24 * 60 * 60 * 1000;
 /** 检查失败（离线/registry 挂）后 1 小时再试，不要一失败就锁 24 小时。 */
@@ -78,10 +84,11 @@ function installDetached(version) {
       resolve(ok);
     };
     try {
-      const child = spawn("npm", ["install", "-g", `pwish-cli@${version}`], {
+      const child = spawn(npmCommand(), ["install", "-g", `pwish-cli@${version}`], {
         detached: true,
         stdio: "ignore",
         env: process.env,
+        windowsHide: true, // Windows 上不要弹出黑色控制台窗口
       });
       child.once("spawn", () => done(true));
       child.once("error", () => done(false));
@@ -154,7 +161,9 @@ export async function runUpgradeCheck({
   return { checked, latest, upgrading: true, notice: `发现新版本 ${latest}，已在后台升级（本次仍运行 ${current}，下次运行生效）` };
 }
 
-function defaultCacheFile() {
-  const dir = process.env.PWISH_CONFIG_DIR || path.join(process.env.HOME || process.cwd(), ".config", "pwish");
+export function defaultCacheFile() {
+  // 与 config.js 保持同一套目录解析；用 os.homedir() 而不是 HOME，
+  // 因为 Windows 上通常只有 USERPROFILE，直接读 HOME 会退到当前目录
+  const dir = process.env.PWISH_CONFIG_DIR || path.join(os.homedir(), ".config", "pwish");
   return path.join(dir, "update.json");
 }

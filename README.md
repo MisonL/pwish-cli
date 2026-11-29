@@ -94,13 +94,14 @@ npm i -g pwish-cli@latest        # 手动升级
 - 检查与安装都在命令**跑完之后**进行，不拖慢正常执行；stdout 不会被提示污染
 - `--version` / `help` / `models` / `skill` / `logout` 这类瞬时命令跳过检查（不为查版本多等一次网络）
 - `CI=true` 或 `PWISH_NO_AUTO_UPGRADE=1` 时完全跳过
+- Windows 下用 `npm.cmd` 后台安装（不会弹控制台窗口），缓存目录与配置目录一致（`%USERPROFILE%\.config\pwish`）
 
 ## 开发与测试
 
 ```bash
 npm run verify   # = npm run check + npm test（CI 同一套）
 npm run check    # 自检：语法 / 未使用 import / 硬编码凭证 / 输出层规范
-npm test         # node --test，217 个用例
+npm test         # node --test，219 个用例
 npm run test:watch
 ```
 

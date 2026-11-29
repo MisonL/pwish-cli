@@ -165,3 +165,33 @@ test("npm 缺失时 CLI 不抛未捕获异常（无崩溃堆栈）", async (t) =
   assert.doesNotMatch(all, /Unhandled|uncaught/i);
   assert.equal(res.status, 3, "未登录仍然是 3，升级失败不能改退出码");
 });
+
+test("Windows 上 npm 用 npm.cmd（否则 spawn 会 ENOENT）", async () => {
+  const { npmCommand } = await import("../src/upgrade.js");
+  assert.equal(npmCommand("win32"), "npm.cmd");
+  assert.equal(npmCommand("darwin"), "npm");
+  assert.equal(npmCommand("linux"), "npm");
+});
+
+test("默认缓存路径用 os.homedir()，不依赖 HOME 环境变量（Windows 只有 USERPROFILE）", async () => {
+  const { defaultCacheFile } = await import("../src/upgrade.js");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const savedHome = process.env.HOME;
+  const savedDir = process.env.PWISH_CONFIG_DIR;
+  delete process.env.PWISH_CONFIG_DIR;
+  delete process.env.HOME;
+  try {
+    assert.equal(
+      defaultCacheFile(),
+      path.join(os.homedir(), ".config", "pwish", "update.json"),
+      "没有 HOME 时不能退化成当前目录",
+    );
+    process.env.PWISH_CONFIG_DIR = "/tmp/pw-cfg-test";
+    assert.equal(defaultCacheFile(), "/tmp/pw-cfg-test/update.json");
+  } finally {
+    if (savedHome !== undefined) process.env.HOME = savedHome;
+    if (savedDir !== undefined) process.env.PWISH_CONFIG_DIR = savedDir;
+    else delete process.env.PWISH_CONFIG_DIR;
+  }
+});
