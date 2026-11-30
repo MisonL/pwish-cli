@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { netFetch } from "./net.js";
 import { sanitizeName, fitName } from "./filename.js";
-import { assertImageBytes } from "./imagebytes.js";
+import { assertImageBytes, sniffImageExt } from "./imagebytes.js";
 import path from "node:path";
 import { ApiError } from "./api.js";
 
@@ -284,7 +284,12 @@ export async function downloadImage(url, outDir, basename, fallbackExt = ".png",
   const buf = Buffer.from(await res.arrayBuffer());
   // HTTP 200 + XML/JSON 错误体（签名过期等）不能当图片落盘
   assertImageBytes(buf, safeUrl);
-  const finalFile = uniquePath(file);
+  // URL 的扩展名并不可靠（第三方 CDN 常返回 image/jpeg 却挂着 .png）。
+  // 扩展名跟着真实字节走，别让 .png 里装着 JPEG。
+  const sniffed = sniffImageExt(buf);
+  const sniffedFile =
+    sniffed && path.extname(file).toLowerCase() !== sniffed ? `${file.slice(0, -path.extname(file).length)}${sniffed}` : file;
+  const finalFile = uniquePath(sniffedFile);
   writeFileAtomic(finalFile, buf);
   return { file: finalFile, bytes: buf.length };
 }

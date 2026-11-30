@@ -6,6 +6,8 @@
  * 因此密码/扫码等敏感信息不经过任何第三方，也不落盘。
  */
 
+import { netFetch } from "./net.js";
+
 const PASSPORT_BASE = process.env.PWISH_PASSPORT_BASE || "https://gw.aoscdn.com/base/passport/v2";
 
 /** 官方网页版登录使用的微信开放平台应用 id。 */
@@ -44,7 +46,7 @@ async function callPassport(path, { body, method = "POST", query = {} } = {}) {
   url.searchParams.set("cli_os", "web");
   for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
 
-  const res = await fetch(url, {
+  const res = await netFetch(url, {
     method,
     headers: { "Content-Type": "application/json", Origin: "https://picwish.cn", Referer: "https://picwish.cn/login" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -69,9 +71,14 @@ function tokenFrom(payload) {
   }
   const status = payload?.status;
   if (status && STATUS_MESSAGES[status]) {
-    throw new LoginError(describeStatus(status, payload?.message), String(status));
+    const err = new LoginError(describeStatus(status), String(status));
+    err.payload = payload; // 原始响应只留给 PWISH_DEBUG / 排障，不进用户文案
+    throw err;
   }
-  throw new LoginError(describeStatus(status, payload?.message || "登录失败"), "LOGIN_FAILED");
+  // 未知状态码：不要把服务端的英文原文直接甩给用户，原始响应挂在 payload 上
+  const err = new LoginError(describeStatus(status, "登录失败，请稍后重试或改用微信扫码"), "LOGIN_FAILED");
+  err.payload = payload;
+  throw err;
 }
 
 /** 手机号 / 邮箱 + 密码登录。 */

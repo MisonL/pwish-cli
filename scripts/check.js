@@ -63,10 +63,15 @@ for (const file of files) {
     problems.push(`${file}: src 里不要 process.exit，交给 bin/pwish.js 统一处理`);
   }
 
-  // 6. 网络请求必须带超时（fetch 不带 signal 会无限挂起）
-  if (file.startsWith("src/") && /await fetch\([^)]*\)(?!.*signal)/s.test(source)) {
-    const hasSignal = /signal:\s*(AbortSignal\.timeout|controller\.signal|opts\.signal)/.test(source);
-    if (!hasSignal) problems.push(`${file}: fetch 需要 AbortSignal 超时`);
+  // 6. 网络请求必须带超时（不带 signal 会无限挂起）
+  // 项目统一走 netFetch：以前只匹配裸 fetch，等于这条规则半失效
+  // login-page.js 里的 fetch 是渲染到浏览器里的页面脚本（同源 loopback 请求），不是 Node 侧调用
+  if (file.startsWith("src/") && file !== "src/net.js" && file !== "src/login-page.js") {
+    const calls = [...source.matchAll(/(?:netFetch|fetch)\(/g)];
+    if (calls.length) {
+      const hasSignal = /signal:\s*(AbortSignal\.timeout|controller\.signal|opts\.signal|init\.signal)/.test(source);
+      if (!hasSignal) problems.push(`${file}: 网络请求需要 AbortSignal 超时（signal: …）`);
+    }
   }
 
   // 7. FIXME/XXX 遗留（跳过自检脚本自身，它包含这些字面量）

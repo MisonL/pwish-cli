@@ -37,7 +37,8 @@ export const PLANNED = {
     usage: "pwish batch suite <目录> --selling \"卖点\"",
     endpoint: "POST tasks/login/suite-batch",
     blocker:
-      "入参结构已确认（顶层 `model_type/size/site/country/lang/scene/items[]`，每个 item 必须有 `source_resource_ids`），但这条管线**只走算粒**，免费额度 `suite_batch` 不参与放行。",
+      "入参结构已确认（顶层 `model_type/size/site/country/lang/scene/items[]`，每个 item 必须有 `source_resource_ids`），" +
+      "但这条管线**只走算粒**，免费额度 `suite_batch` 不参与放行。",
     need: "算粒充足的账号",
     alternative: "用现有命令循环：`for f in ./photos/*.jpg; do pwish suite -i \"$f\" --selling \"卖点\"; done`",
   },

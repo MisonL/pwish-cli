@@ -862,7 +862,8 @@ async function cmdBatch(args) {
           images: out.urls,
           downloadsFailed,
         };
-        const line = `${okFlag ? green + "✓" : yellow + "!"}${reset} ${label} → ${out.saved.map((d) => path.basename(d.file)).join(", ") || out.urls.length + " 张（未下载）"}`;
+        const savedNames = out.saved.map((d) => path.basename(d.file)).join(", ");
+        const line = `${okFlag ? green + "✓" : yellow + "!"}${reset} ${label} → ${savedNames || out.urls.length + " 张（未下载）"}`;
         args.flags.json ? log(line) : say(line);
       } catch (err) {
         results[index] = { file, ok: false, error: err.message, code: err.code || null };
@@ -924,7 +925,10 @@ export function resolveBatchPrompts(inputs, { single, promptFileLines } = {}) {
 }
 
 /** 批量生图：一张参考图 + 一条提示词生成一张（或多张）。 */
-async function runGenOnce(client, { prompt, image, conversationId, model, ratio, sizeName, pattern, format, outDir, count, timeoutMs, download = true }) {
+async function runGenOnce(
+  client,
+  { prompt, image, conversationId, model, ratio, sizeName, pattern, format, outDir, count, timeoutMs, download = true },
+) {
   const files = [];
   if (image) {
     const up = await uploadFiles(client, [image]);
@@ -1037,7 +1041,8 @@ async function cmdGenBatch(args) {
   const remain = quota ? modelRemain(quota, model.key) : undefined;
   if (remain !== undefined && inputs.length * count > remain && !args.flags.force) {
     throw new UserError(
-      `需要 ${inputs.length * count} 次额度，但 ${model.key} 只剩 ${remain} 次。\n可以先跑前 ${Math.floor(remain / count)} 张，或加 --force 继续`,
+      `需要 ${inputs.length * count} 次额度，但 ${model.key} 只剩 ${remain} 次。` +
+        `\n可以先跑前 ${Math.floor(remain / count)} 张，或加 --force 继续`,
       "QUOTA_EXCEEDED",
     );
   }
@@ -1083,7 +1088,8 @@ async function cmdGenBatch(args) {
           errors: out.errors,
           downloadsFailed,
         };
-        const line = `${green}✓${reset} ${label} → ${out.saved.map((d) => path.basename(d.file)).join(", ") || `${out.urls.length} 张（未下载）`}`;
+        const savedNames = out.saved.map((d) => path.basename(d.file)).join(", ");
+        const line = `${green}✓${reset} ${label} → ${savedNames || `${out.urls.length} 张（未下载）`}`;
         args.flags.json ? log(line) : say(line);
       } catch (err) {
         results[index] = { file: image, ok: false, error: err.message, code: err.code || null };
@@ -1276,7 +1282,13 @@ async function cmdGen(args) {
       // 建任务中途失败时，已创建的任务也要能被用户拿回去重取
       taskIds: results.map((r) => r.taskId),
       prompt,
-      images: results.flatMap((r) => r.images.map((img) => ({ taskId: r.taskId, url: img.url, file: downloaded.find((d) => d.file.includes(r.taskId.slice(0, 8)))?.file || null }))),
+      images: results.flatMap((r) =>
+        r.images.map((img) => ({
+          taskId: r.taskId,
+          url: img.url,
+          file: downloaded.find((d) => d.file.includes(r.taskId.slice(0, 8)))?.file || null,
+        })),
+      ),
       files: downloaded.map((d) => d.file),
       failed: results.filter((r) => !r.ok).map((r) => ({ taskId: r.taskId, error: r.error })),
       downloadsFailed: downloadFailed,
@@ -1308,7 +1320,8 @@ async function cmdSuite(args) {
   const sceneList = (args.flags.scenes || "main,core,selling").split(",").map((s) => s.trim()).filter(Boolean);
   const unknown = sceneList.filter((s) => !SUITE_SCENES[s]);
   if (unknown.length) {
-    throw new UserError(`未知场景 ${unknown.join(", ")}。可用：${Object.keys(SUITE_SCENES).map((k) => `${k}(${SUITE_SCENES[k]})`).join(", ")}`);
+    const available = Object.keys(SUITE_SCENES).map((k) => `${k}(${SUITE_SCENES[k]})`).join(", ");
+    throw new UserError(`未知场景 ${unknown.join(", ")}。可用：${available}`);
   }
 
   const model = resolveModel(args.flags.model || args.flags.m || "gemini-3");
@@ -1630,6 +1643,7 @@ async function cmdHistory(args) {
   const client = clientFromConfig(args.flags);
   const perPage = numberFlag(args.flags.limit, { flag: "--limit", min: 1, max: 100, integer: true, fallback: 20 });
   let items = [];
+  let truncated = false;
   if (args.flags.all) {
     // --all：翻页拉全量（最多 20 页，避免无限循环）
     for (let page = 1; page <= 20; page += 1) {
@@ -1637,17 +1651,25 @@ async function cmdHistory(args) {
       const batch = data?.items || [];
       items = items.concat(batch);
       if (batch.length < perPage) break;
+      if (page === 20) truncated = true;
     }
   } else {
     const page = numberFlag(args.flags.page, { flag: "--page", min: 1, integer: true, fallback: 1 });
     const data = await listConversations(client, { page, perPage });
     items = data?.items || [];
   }
-  if (args.flags.json) return json(items), 0;
+  if (args.flags.json) {
+    json({ items, truncated, total: items.length });
+    return 0;
+  }
   if (!items.length) return say("暂无历史会话"), 0;
   for (const it of items) {
     const when = it.created_at ? new Date(it.created_at * 1000).toLocaleString("zh-CN") : "";
     say(`${it.conversation_id}  ${dim}${when}  ${it.title || "(无标题)"}`);
+  }
+  if (truncated) {
+    say(`${yellow}! 已到翻页上限（20 页 × ${perPage} 条），更早的会话没有列出${reset}`);
+    say(`${dim}  可用 --page N 继续往前翻，或减小 --limit 换取更多页${reset}`);
   }
   return 0;
 }
@@ -1719,7 +1741,16 @@ async function cmdDownload(args) {
 function cmdPlanned(key, args) {
   const item = PLANNED[key];
   if (args.flags.json) {
-    json({ planned: true, feature: key, label: item?.label, usage: item?.usage, blocker: item?.blocker, need: item?.need, alternative: item?.alternative, endpoint: item?.endpoint ?? null });
+    json({
+      planned: true,
+      feature: key,
+      label: item?.label,
+      usage: item?.usage,
+      blocker: item?.blocker,
+      need: item?.need,
+      alternative: item?.alternative,
+      endpoint: item?.endpoint ?? null,
+    });
   } else {
     say(`${cyan}◆ ${item?.label || key}${reset}`);
     say(plannedNotice(key));

@@ -67,7 +67,11 @@ test("pollTask 把已用时长透传给 onProgress", async () => {
 test("任务失败时保留业务错误码，批量模式才能识别额度耗尽", async () => {
   const { pollTask } = await import("../src/tasks.js");
   await assert.rejects(
-    () => pollTask(async () => ({ state: 15546, code: "CREDIT_NOT_ENOUGH", error: "insufficient VIP balance" }), { intervalMs: 2, timeoutMs: 200 }),
+    () =>
+      pollTask(async () => ({ state: 15546, code: "CREDIT_NOT_ENOUGH", error: "insufficient VIP balance" }), {
+        intervalMs: 2,
+        timeoutMs: 200,
+      }),
     (err) => {
       assert.equal(err.code, "CREDIT_NOT_ENOUGH", "错误码不能丢，否则批量会继续建任务");
       assert.match(err.message, /算粒不足|额度/);

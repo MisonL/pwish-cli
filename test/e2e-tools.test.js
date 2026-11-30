@@ -11,6 +11,7 @@ import { resetFetch, setFetch } from "../src/net.js";
 const TOKEN = "v2,10000001,482,0123456789abcdef0123456789abcdef";
 const OSS_HOST = "https://picwishsz.oss-cn-shenzhen.aliyuncs.com";
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
 
 function json(obj, status = 200) {
   return {
@@ -22,11 +23,15 @@ function json(obj, status = 200) {
 }
 
 function png(url) {
+  // 下载内容要跟 URL 的扩展名一致：落盘扩展名现在以真实字节为准，
+  // 假服务一律返回 PNG 会让 .jpg 的断言失真
+  const isJpg = /\.jpe?g$/i.test(String(url));
+  const buf = isJpg ? JPG : PNG;
   return {
     ok: true,
     status: 200,
-    text: async () => "png",
-    arrayBuffer: async () => PNG.buffer.slice(PNG.byteOffset, PNG.byteOffset + PNG.byteLength),
+    text: async () => (isJpg ? "jpg" : "png"),
+    arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
   };
 }
 
@@ -57,11 +62,13 @@ function fakeApi({ answerFor = () => "out.png", onCreate } = {}) {
         },
       });
     }
-    if (u.startsWith(`${OSS_HOST}/`)) {
+    // OSS 主机：PUT 是上传（换 resource_id），GET 是下载结果图
+    if (u.startsWith(`${OSS_HOST}/`) && method === "PUT") {
       const key = u.slice(OSS_HOST.length + 1);
       return json({ data: { resource_id: `rid-${key}` } });
     }
-    if (method === "POST" && /tasks\/login\/(external\/gem-image-edit|external\/image-translate|scale|segmentation)$/.test(new URL(u).pathname)) {
+    const gemEdit = /tasks\/login\/(external\/gem-image-edit|external\/image-translate|scale|segmentation)$/;
+    if (method === "POST" && gemEdit.test(new URL(u).pathname)) {
       const body = safeJson(init.body);
       onCreate?.({ path: new URL(u).pathname, body });
       return json({ status: 200, data: { task_id: `task-${calls.length}` } });
@@ -79,7 +86,7 @@ function fakeApi({ answerFor = () => "out.png", onCreate } = {}) {
             : { task_id: pollMatch[2], answer: [{ file }] };
       return json({ status: 200, data: { state: 1, progress: 100, ...data } });
     }
-    if (u.startsWith(`${OSS_HOST}/out`)) return png(u);
+    if (u.startsWith(`${OSS_HOST}/`) && method === "GET") return png(u);
     throw new Error(`假接口没有模拟：${method} ${u}`);
   };
 

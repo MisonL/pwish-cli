@@ -29,6 +29,40 @@ function json(obj) {
   return { ok: true, status: 200, text: async () => JSON.stringify(obj) };
 }
 
+/**
+ * 每个建任务接口的必填字段（依据真实服务端返回的校验错误归纳）。
+ * 假服务用它拒收缺字段的请求——这是「测试不会假绿」的关键一环。
+ */
+const REQUIRED_FIELDS = {
+  "/tasks/login/segmentation": ["source_resource_id", "output_type", "format"],
+  "/tasks/login/scale": ["source_resource_id", "type", "scale_factor"],
+  "/tasks/login/scale-pro": ["source_resource_id", "type"],
+  "/tasks/login/auto-watermark-image": ["source_resource_id", "task_type"],
+  "/tasks/login/colorization": ["source_resource_id"],
+  "/tasks/login/external/remove-wrinkle": ["source_resource_id"],
+  "/tasks/login/self-image-expand": ["source_resource_id", "horizontal_expansion_ratio", "vertical_expansion_ratio"],
+  "/tasks/login/external/image-translate": ["source_resource_ids", "task_type", "source_language", "target_language"],
+  "/tasks/login/external/gem-image-edit": ["source_resource_ids", "from", "model_type"],
+  "/tasks/login/object-refine": ["source_resource_id", "mask_resource_id", "retouch_strength"],
+  "/tasks/login/background": ["source_resource_id"],
+  "/tasks/image-conversion": ["resource_id", "format"],
+};
+
+function requireFields(pathname, body) {
+  const need = REQUIRED_FIELDS[pathname];
+  if (!need) return null;
+  for (const field of need) {
+    const value = body?.[field];
+    const empty =
+      value === undefined ||
+      value === null ||
+      value === "" ||
+      (Array.isArray(value) && value.length === 0);
+    if (empty) return field;
+  }
+  return null;
+}
+
 /** 按 endpoint 建一个假服务：建任务/轮询/上传/下载全覆盖。 */
 function fakeService({ pollData } = {}) {
   const answer = pollData || ((id) => ({ task_id: id, state: 1, progress: 100, image: `${OSS}/out.png` }));
@@ -59,13 +93,18 @@ function fakeService({ pollData } = {}) {
       // PUT 上传（返回 resource_id）与 GET 下载（返回图片字节）走同一主机
       // 真实 OSS 回调会带回宽高，扩图（--to）依赖它
       if (method === "PUT") return json({ data: { resource_id: `rid-${uploadSeq}`, width: 800, height: 600 } });
-      return { ok: true, status: 200, arrayBuffer: async () => bytes(PNG) };
+      // 落盘扩展名以真实字节为准，下载内容必须跟 URL 扩展名一致
+      return { ok: true, status: 200, arrayBuffer: async () => bytes(/\.jpe?g$/i.test(u) ? JPG : PNG) };
     }
     // 轮询：GET <endpoint>/<taskId>
     const pollMatch = parsed.pathname.match(/^(.*)\/(task-\d+)$/);
     if (method === "GET" && pollMatch) return json({ status: 200, data: answer(pollMatch[2], pollMatch[1]) });
-    // 建任务
+    // 建任务：缺关键字段就回业务错误。
+    // 以前的假服务对任何 body 都返回成功，导致把 source_resource_id 删掉、
+    // 把 task_type 改错这类回归全部测不出来。
     if (method === "POST" && /tasks\//.test(parsed.pathname)) {
+      const missing = requireFields(parsed.pathname, body);
+      if (missing) return json({ status: 15501, message: `missing field: ${missing}` });
       return json({ status: 200, data: { task_id: `task-${calls.length}`, original_format: "png" } });
     }
     throw new Error(`假服务未模拟：${method} ${u}`);
@@ -126,21 +165,54 @@ function withEnv(fn) {
 
 /** 每个工具：命令、额外参数、应命中的接口、期望扩展名、结果字段。 */
 const CASES = [
-  { name: "cutout", args: [], endpoint: "/tasks/login/segmentation", ext: ".png" },
-  { name: "upscale", args: [], endpoint: "/tasks/login/scale", ext: ".jpg" },
-  { name: "restore", args: [], endpoint: "/tasks/login/scale-pro", ext: ".jpg" },
-  { name: "dewatermark", args: [], endpoint: "/tasks/login/auto-watermark-image", ext: ".png" },
+  {
+    name: "cutout",
+    args: [],
+    endpoint: "/tasks/login/segmentation",
+    ext: ".png",
+    // 抠图必须明确要透明底 PNG，否则站点会输出白底
+    expectBody: { output_type: 1, format: "png", type: 0 },
+  },
+  { name: "upscale", args: [], endpoint: "/tasks/login/scale", ext: ".jpg", expectBody: { type: 1, scale_factor: 2, website: "zh" } },
+  { name: "restore", args: [], endpoint: "/tasks/login/scale-pro", ext: ".jpg", expectBody: { type: 0 } },
+  { name: "dewatermark", args: [], endpoint: "/tasks/login/auto-watermark-image", ext: ".png", expectBody: { task_type: 302 } },
   { name: "colorize", args: [], endpoint: "/tasks/login/colorization", ext: ".png" },
-  { name: "wrinkle", args: [], endpoint: "/tasks/login/external/remove-wrinkle", ext: ".jpg" },
-  { name: "expand", args: ["--to", "16:9"], endpoint: "/tasks/login/self-image-expand", ext: ".png" },
-  { name: "translate", args: ["--to", "ENG"], endpoint: "/tasks/login/external/image-translate", ext: ".jpg" },
-  { name: "mannequin", args: ["--ratio", "1:1"], endpoint: "/tasks/login/external/gem-image-edit", ext: ".png" },
-  { name: "flatlay", args: ["--ratio", "1:1"], endpoint: "/tasks/login/external/gem-image-edit", ext: ".png" },
+  { name: "wrinkle", args: [], endpoint: "/tasks/login/external/remove-wrinkle", ext: ".jpg", expectBody: { alpha: 0 } },
+  {
+    name: "expand",
+    args: ["--to", "16:9"],
+    endpoint: "/tasks/login/self-image-expand",
+    ext: ".png",
+    // 800x600 扩到 16:9 应该往左右补，上下为 0
+    expectBody: (b) => assert.ok(b.left > 0 && b.right > 0 && b.top === 0 && b.bottom === 0, "16:9 应向左右外扩"),
+  },
+  {
+    name: "translate",
+    args: ["--to", "ENG"],
+    endpoint: "/tasks/login/external/image-translate",
+    ext: ".jpg",
+    expectBody: { task_type: 349, source_language: "CHS", target_language: "ENG", img_trans_key: "aliyun" },
+  },
+  {
+    name: "mannequin",
+    args: ["--ratio", "1:1"],
+    endpoint: "/tasks/login/external/gem-image-edit",
+    ext: ".png",
+    expectBody: { from: "ghost-model", model_type: 195, quality: "default", aspect_ratio: "1:1" },
+  },
+  {
+    name: "flatlay",
+    args: ["--ratio", "1:1"],
+    endpoint: "/tasks/login/external/gem-image-edit",
+    ext: ".png",
+    expectBody: { from: "flat-lay", model_type: 195, quality: "high" },
+  },
   {
     name: "bg",
     args: ["--prompt", "木质桌面"],
     endpoint: "/tasks/login/background",
     ext: ".jpg",
+    expectBody: { prompt: "木质桌面" },
     // 内部先抠图（png）再换背景（jpg），两步结果 URL 的扩展名不同
     pollData: (id, p) => ({
       task_id: id,
@@ -149,7 +221,7 @@ const CASES = [
       image: `${OSS}/${p.includes("segmentation") ? "cut.png" : "bg.jpg"}`,
     }),
   },
-  { name: "convert", args: ["--format", "jpg"], endpoint: "/tasks/image-conversion", ext: ".jpg" },
+  { name: "convert", args: ["--format", "jpg"], endpoint: "/tasks/image-conversion", ext: ".jpg", expectBody: { format: "jpg" } },
 ];
 
 for (const c of CASES) {
@@ -166,6 +238,16 @@ for (const c of CASES) {
 
     const created = api.calls.find((x) => x.method === "POST" && x.path.endsWith(c.endpoint));
     assert.ok(created, `应命中 ${c.endpoint}，实际请求：${api.calls.map((x) => x.path).join(", ")}`);
+
+    // 请求体断言：只看 endpoint 和文件名会漏掉「字段悄悄删掉/改错」这类回归
+    if (typeof c.expectBody === "function") {
+      c.expectBody(created.body);
+    } else if (c.expectBody) {
+      for (const [key, want] of Object.entries(c.expectBody)) {
+        assert.deepEqual(created.body?.[key], want, `${c.name} 的 ${key} 应为 ${JSON.stringify(want)}`);
+      }
+    }
+    assert.ok(created.body?.source_resource_id || created.body?.source_resource_ids || created.body?.resource_id, "必须引用已上传的资源");
 
     const files = fs.readdirSync(outDir);
     assert.equal(files.length, 1, `应落盘 1 个文件，实际：${files.join(", ")}`);

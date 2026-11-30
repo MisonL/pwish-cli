@@ -6,14 +6,17 @@
  */
 
 /**
- * 时间戳片段：`2026-11-27T10-30-00-123`（含毫秒）。
+ * 时间戳片段：`2026-11-27T10-30-00-123`（含毫秒，本地时区）。
  *
  * 之前只到秒：同一秒内跑两次（批量里同名文件、脚本连跑）会得到同一个文件名，
  * 后一次直接把前一次的结果覆盖掉。加毫秒把碰撞概率降到可以忽略。
- * 仍是 UTC，便于跨机器对齐日志。
+ * 用本地时间而不是 UTC：文件名是给人看、给人排序的，跟 `ls -l` 对得上才有用。
  */
 export function timestamp(now = new Date()) {
-  return now.toISOString().replace(/[:.]/g, "-").replace("Z", "").slice(0, 23);
+  const pad = (n, w = 2) => String(n).padStart(w, "0");
+  const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const time = `${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+  return `${date}T${time}-${pad(now.getMilliseconds(), 3)}`;
 }
 
 /**

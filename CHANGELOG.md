@@ -5,6 +5,50 @@
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-11-30
+
+主题：把「测试全绿」变成「测试真的能发现问题」。这轮没有新功能，全是覆盖缺口、假绿、
+门禁失效和行为细节。
+
+### Added
+
+- 套图 / 详情图的**端到端用例**（8 个）：此前这两个头牌功能只有结果解析单测，CLI 一层零覆盖。
+  现在断言 `from` 字段（`suite-prompt` / `design-suite` / `detail-custom-prompt` / `design-detail`，
+  决定服务端走哪条链路）、提示词下发、`--no-plan` 跳过第一步、服务端补回卖点、场景过滤、
+  非法参数不触网、0 字节文件本地拦截
+- 登录链路**端到端用例**（8 个）：手机号/邮箱分流、密码只进 POST body 不进 query、
+  微信扫码「等扫码 → 拿 token」全流程、二维码失效报错
+- `history --all` 到翻页上限时明确告知被截断（此前静默只给前 200 条）；
+  `--json` 输出 `{items, truncated, total}`
+
+### Changed
+
+- **假服务不再「什么请求都成功」**：e2e 假接口按接口声明必填字段，缺字段直接回业务错误；
+  14 个工具逐个断言关键请求字段（`output_type`、`task_type`、`from`、`model_type`、
+  扩图方向等）。故意删掉 `cutout` 的 `output_type`、改错 `dewatermark` 的 `task_type`
+  来验证——现在都会红
+- **落盘扩展名以真实字节为准**：第三方 CDN 常见「URL 是 .png、内容是 JPEG」，
+  以前会存成「.png 里装 JPEG」。现在按嗅探结果纠正
+- **结果文件名时间戳改用本地时间**（仍含毫秒）：文件名是给人看、给人排序的，
+  跟 `ls -l` 对得上比跟 UTC 对得上更有用
+- `passport.js` 改走 `netFetch`：原来用裸 fetch，`setFetch` 注入不进去，登录链路无法测试
+- 登录失败时不再把服务端英文原文（如 `password incorrect`）当用户文案，原始响应只挂在 `payload` 上
+
+### Fixed
+
+- 门禁里两条规则其实没生效：`printWidth=120` 只写在 `.prettierrc`，没有任何检查；
+  网络超时规则只匹配裸 `fetch(`，项目统一走 `netFetch` 后等于半失效
+- `.prettierrc` 的 `printWidth` 改为 140（与新增的行宽门禁一致），全库超宽行已压平
+
+### Gates
+
+- `format-check` 新增行宽检查（按显示宽度算，中文占 2 列，上限 140）
+- `check.js` 的超时规则改为覆盖 `netFetch`，并已用「造一个无 signal 的调用」验证能抓到
+
+### Tests
+
+- 245 → **263**
+
 ## [0.23.2] - 2026-11-30
 
 两个 codex 审查者（对抗式源码 / 额度一致性）在 0.23.x 之后交卷，补修它们新报的问题。

@@ -89,7 +89,11 @@ test("downloadImage 对超长文件名保留时间戳后缀，避免两次运行
   const { setFetch, resetFetch } = await import("../src/net.js");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-long-"));
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
-  setFetch(async () => ({ ok: true, status: 200, arrayBuffer: async () => png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) }));
+  setFetch(async () => ({
+    ok: true,
+    status: 200,
+    arrayBuffer: async () => png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength),
+  }));
   try {
     const base = `${"超".repeat(80)}-cutout-2026-11-29T06-51-55`;
     const a = await downloadImage("https://x.aliyuncs.com/a.png", dir, base, ".png");
@@ -143,4 +147,26 @@ test("结果地址 302 到非白名单主机时拒绝（不自动跟随重定向
     resetFetch();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("落盘扩展名以真实字节为准：URL 写 .png 但内容是 JPEG 时存成 .jpg", async (t) => {
+  const { downloadImage } = await import("../src/tasks.js");
+  const { setFetch, resetFetch } = await import("../src/net.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-sniff-"));
+  t.after(() => {
+    resetFetch();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 9, 9, 9]);
+  setFetch(async () => ({
+    ok: true,
+    status: 200,
+    arrayBuffer: async () => jpg.buffer.slice(jpg.byteOffset, jpg.byteOffset + jpg.byteLength),
+  }));
+
+  // 第三方 CDN 常见：URL 是 .png，实际返回 JPEG
+  const saved = await downloadImage("https://x.aliyuncs.com/a.png", dir, "cutout", ".png");
+  assert.ok(saved.file.endsWith(".jpg"), `应按字节存成 .jpg，实际 ${saved.file}`);
+  const files = fs.readdirSync(dir);
+  assert.deepEqual(files, [path.basename(saved.file)], "不该留下扩展名不符的 .png 空壳");
 });

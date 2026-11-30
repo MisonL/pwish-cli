@@ -140,7 +140,10 @@ export async function expandImage(client, { file, to, left, right, top, bottom, 
 }
 
 /** 图片翻译语言码（站点码表）。注意：服务端不支持 source=auto，CLI 会本地拒绝。 */
-export const TRANSLATE_LANGS = ["auto", "CHS", "CHT", "ENG", "JPN", "KOR", "FRA", "DEU", "ESP", "POR", "PTB", "ROM", "RUS", "VIN", "ARA", "THA"];
+export const TRANSLATE_LANGS = [
+  "auto", "CHS", "CHT", "ENG", "JPN", "KOR", "FRA", "DEU",
+  "ESP", "POR", "PTB", "ROM", "RUS", "VIN", "ARA", "THA",
+];
 
 /** 图片翻译：上传 → 建任务 → 轮询，结果在 data.images[].image。 */
 export async function translateImage(client, { file, from = "CHS", to = "ENG", timeoutMs = 600_000 } = {}) {

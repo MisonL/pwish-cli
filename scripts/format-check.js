@@ -1,10 +1,23 @@
 #!/usr/bin/env node
-/** 零依赖格式检查：缩进、行尾空白、末尾换行、行宽提醒。 */
+/** 零依赖格式检查：缩进、行尾空白、末尾换行、行宽上限。 */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+// 终端与编辑器里中文占两列，用显示宽度衡量才不会「看着超宽但不报」
+const MAX_WIDTH = 140;
+
+/** 全角/宽字符按 2 列计算。 */
+function displayWidth(text) {
+  let width = 0;
+  for (const ch of text) {
+    width += /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/.test(ch)
+      ? 2
+      : 1;
+  }
+  return width;
+}
 const problems = [];
 
 function walk(dir, exts) {
@@ -31,9 +44,15 @@ for (const file of files) {
 
   if (text.includes("\r\n")) problems.push(`${file}: 含 CRLF 行尾，应为 LF`);
   if (!text.endsWith("\n")) problems.push(`${file}: 缺少末尾换行`);
+  // 行宽：prettier 的 printWidth=120 以前只是写在文档里，没有任何门禁执行
+  const widthLimited = file.endsWith(".js") || file.endsWith(".json");
   for (let i = 0; i < lines.length; i++) {
     if (/\s+$/.test(lines[i]) && i < lines.length - 1) problems.push(`${file}:${i + 1}: 行尾空白`);
     if (/^\t/.test(lines[i])) problems.push(`${file}:${i + 1}: 缩进应为空格而非 tab`);
+    if (widthLimited && !lines[i].includes("http")) {
+      const w = displayWidth(lines[i]);
+      if (w > MAX_WIDTH) problems.push(`${file}:${i + 1}: 行宽 ${w} > ${MAX_WIDTH}（中文按 2 列算）`);
+    }
   }
 }
 

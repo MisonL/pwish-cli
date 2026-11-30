@@ -2,10 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { safeName, timestamp } from "../src/filename.js";
 
-test("timestamp 生成可跨平台的文件名片段", () => {
-  const s = timestamp(new Date("2026-11-27T10:30:00.123Z"));
+test("timestamp 生成可跨平台的文件名片段（本地时间 + 毫秒）", () => {
+  // 用本地构造的 Date，避免测试结果随 CI 时区漂移
+  const s = timestamp(new Date(2026, 10, 27, 10, 30, 0, 123));
   assert.equal(s, "2026-11-27T10-30-00-123", "含毫秒：只到秒会让同一秒内的两次运行互相覆盖");
   assert.ok(!/[:.]/.test(s), "不能含冒号或点，Windows 会拒绝");
+});
+
+test("timestamp 用本地时间，跟 ls -l 对得上", () => {
+  const local = new Date(2026, 0, 2, 3, 4, 5, 6);
+  const s = timestamp(local);
+  assert.ok(s.startsWith("2026-01-02T03-04-05"), `本地时间应为 03-04-05，实际 ${s}`);
 });
 
 test("safeName 清掉路径分隔符，防止写出到目标目录之外", () => {
