@@ -268,6 +268,7 @@ pwish queue                       # 服务端队列状态
 
 1. **先判断额度是否已经扣掉**：生成类任务只要建单成功，额度就消耗了。
    看输出里的额度行（`（本次 消耗 N）`）。**已扣过就不要重复提交**，先想办法把结果拿回来。
+   注意 `--json` 模式下**不打印额度行**，要确认消耗得另跑一次 `pwish quota`（或读 `quota --json`）。
 2. **再判断任务是否其实成功了**：超时/中断 ≠ 失败。先 `pwish task <task_id>` 或
    `pwish queue`，若 `state=1` 就用 `pwish download <task_id> -o dir` 重下。
 3. **下载失败单独处理**：退出码 7 且带 `downloadsFailed` 时，URL 仍在输出里。
