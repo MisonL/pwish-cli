@@ -3,11 +3,12 @@ import { main } from "../src/cli.js";
 import { UserError } from "../src/config.js";
 import { ApiError } from "../src/api.js";
 import { runUpgradeCheck } from "../src/upgrade.js";
-import { dim, red, reset } from "../src/output.js";
+import { dim, red, reset, isJsonMode } from "../src/output.js";
 
 /** --json 时错误也要机器可读：stdout 输出 {error:{code,message}}，人看的版本仍走 stderr。 */
 function jsonError(err) {
-  if (!process.argv.slice(2).includes("--json")) return;
+  // 判据来自解析后的 flags：`--json=true` 也算，`-- --json`（位置参数）不算
+  if (!isJsonMode()) return;
   const payload = {
     error: {
       code: err?.code || err?.name || "ERROR",

@@ -109,7 +109,14 @@ export function expansionForTarget({ width, height, to }) {
  */
 export async function expandImage(client, { file, to, left, right, top, bottom, timeoutMs = 300_000 } = {}) {
   const up = await uploadFile(client, file, PREFIX.general);
-  const edges = { left: Number(left) || 0, right: Number(right) || 0, top: Number(top) || 0, bottom: Number(bottom) || 0 };
+  const edgeOf = (v) => {
+    if (v === undefined || v === null || v === "") return 0;
+    const n = Number(v);
+    // NaN/Infinity 一律拒绝：序列化成 null/0 会静默改变扩图方向
+    if (!Number.isFinite(n) || n < 0) throw new UserError(`外扩比例需要 0 以上的有限数字，收到「${v}」`, "BAD_RATIO");
+    return n;
+  };
+  const edges = { left: edgeOf(left), right: edgeOf(right), top: edgeOf(top), bottom: edgeOf(bottom) };
   if (to) {
     const { width, height } = up;
     if (!width || !height) throw new Error("无法读取图片尺寸，改用 --left/--right/--top/--bottom 指定外扩比例");

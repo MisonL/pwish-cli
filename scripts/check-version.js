@@ -26,7 +26,8 @@ if (!sectionMatch) {
   if (!body) problems.push(`CHANGELOG.md 的 ${version} 段落是空的`);
 }
 
-// 2) README 里出现的测试数量不应与当前套件差太远（只做粗校验，避免每次改测试数就红）
+// 2) README 必须写明测试数量，且不能明显少报（只做下限粗校验：
+//    用例里有循环生成的，源码静态计数与运行器计数对不齐，硬比对会一直误报）
 const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
 const claimed = readme.match(/node --test，(\d+) 个用例/);
 const testFiles = fs.readdirSync(path.join(ROOT, "test")).filter((f) => f.endsWith(".test.js"));

@@ -107,21 +107,6 @@ test("downloadImage 对超长文件名保留时间戳后缀，避免两次运行
   }
 });
 
-test("uniquePath 遇到同名追加序号，不覆盖已有结果", async () => {
-  const { uniquePath } = await import("../src/tasks.js");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-uniq-"));
-  try {
-    const first = path.join(dir, "a.png");
-    fs.writeFileSync(first, "1");
-    const second = uniquePath(first);
-    assert.equal(path.basename(second), "a-1.png");
-    fs.writeFileSync(second, "2");
-    assert.equal(path.basename(uniquePath(first)), "a-2.png");
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 test("结果地址 302 到非白名单主机时拒绝（不自动跟随重定向）", async () => {
   const { downloadImage } = await import("../src/tasks.js");
   const { setFetch, resetFetch } = await import("../src/net.js");
@@ -193,4 +178,42 @@ test("并发下载同名结果不会互相覆盖（O_EXCL 抢名）", async (t) 
   const files = fs.readdirSync(dir);
   assert.equal(files.length, 4, `4 次下载应落 4 个文件，实际 ${files.length}：${files.join(", ")}`);
   assert.equal(new Set(saved.map((s) => s.file)).size, 4, "每次都要拿到不同的路径");
+});
+
+test("写入失败时不留下「名字正常、内容半截」的文件", { skip: process.platform === "win32" }, async (t) => {
+  const { writeFileUnique } = await import("../src/tasks.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-partial-"));
+  const out = path.join(dir, "out");
+  fs.mkdirSync(out);
+  // 目标目录不可写，模拟落盘失败；清理要先恢复权限（钩子按注册顺序执行）
+  fs.chmodSync(out, 0o500);
+  t.after(() => {
+    try {
+      fs.chmodSync(out, 0o700);
+    } catch {
+      /* 目录可能已被移除 */
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  assert.throws(() => writeFileUnique(path.join(out, "a.png"), Buffer.from([1, 2, 3])));
+  fs.chmodSync(out, 0o700);
+  assert.deepEqual(fs.readdirSync(out), [], "失败后不该留下任何文件（含 .part）");
+});
+
+test("并发同 basename 时每个人拿到的都是完整文件", async (t) => {
+  const { writeFileUnique } = await import("../src/tasks.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-intact-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const payloads = Array.from({ length: 4 }, (_, i) => Buffer.alloc(2048, i + 1));
+  const paths = payloads.map((buf) => writeFileUnique(path.join(dir, "same.png"), buf));
+
+  assert.equal(new Set(paths).size, 4, "4 次写入应得 4 个不同路径");
+  for (const [i, p] of paths.entries()) {
+    const content = fs.readFileSync(p);
+    assert.equal(content.length, 2048, "不能是半截文件");
+    assert.ok(content.every((b) => b === i + 1), "内容必须是这次写入的那份，不能混");
+  }
+  assert.ok(!fs.readdirSync(dir).some((f) => f.endsWith(".part")), "不该残留 .part");
 });

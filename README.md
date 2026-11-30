@@ -39,8 +39,8 @@ pwish suite -i ./mug.jpg --selling "白瓷马克杯 350ml" --scenes main,selling
 | **批量处理** | 对一个目录里的图片批量跑同一个工具或批量生图，逐张报告成败 |
 | **成本预估** | `--dry-run` 只报告计划与预计消耗，不上传、不建任务、不扣额度 |
 | **结果管理** | 任务查询、历史会话、队列状态、过期链接重下 |
-| **零依赖** | 只用 Node 内置模块，含 LevelDB/Snappy 的自实现 |
-| **小体积** | npm 包约 79 kB（截图留在仓库不进包，CI 有体积上限守卫） |
+| **零依赖** | 只用 Node 内置模块，运行时依赖 0 个 |
+| **小体积** | npm 包约 125 kB（截图留在仓库不进包，CI 有体积上限守卫） |
 
 ## 安装
 
@@ -51,7 +51,7 @@ npm i -g pwish-cli
 pwish --version
 ```
 
-无需登录 npm；Node.js ≥ 20（使用内置 `fetch`）。**无第三方运行时依赖。**
+无需登录 npm；Node.js **≥ 20.11**（使用内置 `fetch`，且用到 `import.meta.dirname`）。**无第三方运行时依赖。**
 
 也可以免安装直接运行：`npx -y pwish-cli --version`。
 
@@ -104,7 +104,7 @@ npm i -g pwish-cli@latest        # 手动升级
 ```bash
 npm run verify   # = check + format:check + test + pack:size（与 CI 四步一致）
 npm run check    # 自检：语法 / 未使用 import / 硬编码凭证 / 输出层规范
-npm test         # node --test，271 个用例
+npm test         # node --test，276 个用例
 npm run test:watch
 ```
 
@@ -112,7 +112,7 @@ npm run test:watch
 退出码契约（未登录 3 / 参数错 2）、URL 白名单、帮助与工具表一致性、轮询容错、
 `gen` 与**全部 14 个图片工具**的端到端链路（本地假服务，零网络）、
 文件名消毒、下载超时与图片魔数校验、
-OAuth 形态的一次性授权码、同源/Host 防护、Snappy 解压与 varint 解码、CLI `--version`。
+OAuth 形态的一次性授权码、同源/Host 防护、跨进程原子落盘、CLI `--version`。
 **测试不产生任何 API 请求、不消耗额度。** CI（`.github/workflows/ci.yml`）在 Ubuntu 上跑 Node 20 / 22 / 24，
 另有独立的 **windows-latest** 任务跑同一套（路径分隔符、`npm.cmd`、文件权限位这些问题只有 Windows 能暴露）。
 
@@ -203,8 +203,9 @@ pwish login
 CLI 对会员、算粒、免费额度的处理是「先看再跑、跑完回读」：
 
 - `pwish quota` 一次看全：账号身份（免费 / 会员 + 到期 + 算粒）、各生图模型免费次数、
-  设计任务（套图 / 详情图 / AI 图片编辑）、图片工具（抠图 / 变清晰 / 高清修复 / 图像扩展 /
-  图片翻译 / 去褶皱 / 幽灵模特 / 平铺图 / 换背景 / 去水印 / 去杂物 / 上色 / 格式转换）。
+  设计任务（文生图 / 套图 / 详情图 / AI 图片编辑，共 4 行）、图片工具（抠图 / 变清晰 / 高清修复 /
+  商品还原 / 图像扩展 / 图片翻译 / 去褶皱 / 幽灵模特 / 平铺图 / 换背景 / 去水印 / 去杂物 / 上色 /
+  格式转换，共 14 项）。
   抠图/变清晰的「剩余」按 `登录赠送总额 - 已用` 计算（`segmentation_login_num` 是常量，
   真实消耗在 `segmentation_used_free_num`）——直接用总额当剩余会永远显示满额、永远拦不住。
   格式转换 / 去水印 / 图像扩展实测**不扣次数**，表里会标注「实测不扣次数」。
@@ -252,7 +253,12 @@ CLI 只做两件事：把非 0 视为可用、把 0 视为不可用（不扣次�
 | 7 | 部分成功：有任务失败，**或**结果已生成但下载失败（此时会打印 URL，`--json` 带 `downloadsFailed`） |
 
 `--json` 模式下 stdout 只有一份 JSON，进度与提示都走 stderr，可以直接管道消费。
-**出错时也输出 JSON**（`{"error":{"code":"NOT_FOUND","message":"…"}}`），退出码不变，脚本无需解析 stderr。
+**命令抛出错误时也输出 JSON**（`{"error":{"code":"NOT_FOUND","message":"…"}}`），退出码不变，脚本无需解析 stderr。
+注意 `--json=true` 与 `--json` 等价，`--` 之后的 `--json` 视为普通位置参数。
+
+部分失败不是 `error` 信封，而是各自的正常载荷加非 0 退出码：
+`task <id>` 找不到时是 `[{taskId, found:false}]`，`batch` 有失败项时是 `{total, ok, failed, results}`，
+`gen -n` 中途建单失败时 `taskIds` 会带出已提交的任务。解析时按命令区分。
 
 ## 命令
 
@@ -289,7 +295,7 @@ pwish erase ./photo.jpg --mask ./mask.png [--strength 3]
 pwish colorize ./bw-photo.jpg
 pwish convert ./photo.png --format jpg|png|webp|bmp|gif
 
-pwish history [--limit 20]
+pwish history [--limit 20] [--all]   # --json: {items, truncated, total}
 pwish show <conversation_id>
 pwish task <id> [...]                    # 对话任务 / 套图 / 详情图 / 会话 id 都能查
 pwish download <id> [-o 目录]           # 同上，三种 id 都可重新下载（show 给的 message_id 也认）
@@ -315,8 +321,9 @@ pwish download <conversation_id> -o dir  # 按会话整体重下
 命令别名：`me`=whoami、`credits`=quota、`draw`/`create`=gen、`taotu`=suite、`xiangqing`=detail、
 `ls`=history、`dl`=download。
 
-`--mode` 支持 `economy`（默认）与 `stable`。**只有 `nano-banana` 与 `gpt-image-2` 两个模型族会把
-`pattern` 下发给服务端**，其它模型族该参数无效；`stable` 的出图效果与计费差异尚未实测。
+`--mode` 支持 `economy`（默认）与 `stable`。**`gen` 里只有 `gpt-image-2` 与 nano-banana 系列会把
+`pattern` 下发给服务端**（gpt-image-1.5 / seedream / flux 传了无效）；**套图 / 详情图无条件下发**，
+不受此限制。`stable` 的出图效果与计费差异尚未实测。
 
 ## 例子
 
@@ -385,7 +392,7 @@ pwish dewatermark ./old.jpg -o out/fix
 | `jimeng-4.5` | 41 | 即梦 4.5 |
 | `flux` | 1 | FLUX |
 
-比例：`auto 1:1 2:3 3:2 3:4 4:3 9:16 16:9`；清晰度：`1K 2K 2K+`（→ standard/high/super）。
+比例：`auto 1:1 2:3 3:2 3:4 4:3 9:16 16:9 970:600`；清晰度：`1K 2K 2K+ 4K`（→ standard/high/super）。
 
 ### 场景（`--scenes`）
 
@@ -455,7 +462,7 @@ pwish skill --install
 | AI 阴影 | **未封装**（`shadow` 预留入口） | 单张建任务后 `task failed`；批量直接算粒不足 | 会员账号 + 有效参数样本 | `pwish shadow`（当前直接提示未实现） |
 | 官方批量套图 | **未封装**（`batch suite` 预留入口） | 只走算粒，免费额度不参与放行 | 算粒充足的账号 | `pwish batch suite 目录`（当前提示改用 `pwish suite` 循环） |
 | 拼图 | **未实现**（`collage` 预留入口） | 站点在浏览器 canvas 完成合成，无服务端接口 | 无需账号，需要有人实现本地合成 | `pwish collage`（当前直接提示未实现） |
-| `gen --mode stable` | 未实测 | 只有 `nano-banana` / `gpt-image-2` 两族会下发 `pattern` | 对应模型有额度 | `pwish gen "..." --mode stable` |
+| `gen --mode stable` | 未实测 | `gen` 里只有 `gpt-image-2` 与 nano-banana 系列会下发 `pattern`（套图/详情图无条件下发） | 对应模型有额度 | `pwish gen "..." --mode stable` |
 | 高并发 / 大批量 | 未压测 | 需要足够额度才能跑几十张 | 大额度账号 | `pwish batch cutout 目录 --concurrency 4` |
 
 **已经真实验证过的部分**（可放心使用）：`gen`、`cutout`、`upscale`、`restore`、`whitebg`、`mannequin`、
@@ -507,7 +514,7 @@ PR 同样欢迎，尤其是：
 - **拼图同样是前端合成**：`product-collage-maker` 页面里没有建任务接口（只有 `vips/task/deduct`
   的计费埋点），拼接在浏览器 canvas 完成；零依赖约束下 CLI 不做图像合成。
 - **套图场景 5/7**：见上文「场景」，「场景展示图」「多场景拼图」不支持。
-- **`--mode stable` 未实测**：且只有 `nano-banana` / `gpt-image-2` 两族会下发 `pattern`，
+- **`--mode stable` 未实测**：`gen` 里只有 `gpt-image-2` 与 nano-banana 系列会下发 `pattern`，
   其余模型传了也没用。
 - **换背景需要提示词**：`pwish bg` 先用抠图得到透明底，再调背景生成；一次返回 1-4 张候选。
 - **去杂物需要蒙版**：`pwish erase` 的 `--mask` 是标注擦除区域的图，CLI 不做画布交互。

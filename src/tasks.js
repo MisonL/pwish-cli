@@ -138,7 +138,8 @@ export async function waitForTasks(
     try {
       map = await batchTasks(client, pending);
       errorCount = 0;
-      missCount = 0;
+      // 注意：不要在这里清零 missCount。批量接口「成功但返回空」也是异常形态，
+      // 一旦清零，下面的 missCount > 10 永远到不了，任务会一直空转到超时。
     } catch (err) {
       errorCount += 1;
       if (errorCount >= maxConsecutiveErrors) {
@@ -217,17 +218,6 @@ const ALLOWED_HOSTS = [/(^|\.)aliyuncs\.com$/i, /(^|\.)aoscdn\.com$/i, /(^|\.)pi
  * 原子落盘：先写同目录临时文件再 rename。
  * 中途崩溃/磁盘满时不会留下半截文件被后续误当成完整图片。
  */
-export function writeFileAtomic(file, buf) {
-  const tmp = `${file}.${process.pid}.part`;
-  try {
-    fs.writeFileSync(tmp, buf);
-    fs.renameSync(tmp, file);
-  } catch (err) {
-    fs.rmSync(tmp, { force: true });
-    throw err;
-  }
-}
-
 export function assertSafeUrl(raw) {
   let parsed;
   try {
@@ -242,35 +232,51 @@ export function assertSafeUrl(raw) {
   return parsed.toString();
 }
 
-/** 目标已存在时追加 `-1`、`-2`…，绝不静默覆盖已有结果。 */
-export function uniquePath(file) {
-  if (!fs.existsSync(file)) return file;
-  const dir = path.dirname(file);
-  const ext = path.extname(file);
-  const stem = path.basename(file, ext);
-  for (let i = 1; i < 1000; i += 1) {
-    const candidate = path.join(dir, `${stem}-${i}${ext}`);
-    if (!fs.existsSync(candidate)) return candidate;
-  }
-  throw new Error(`同名文件过多，无法落盘：${file}`);
-}
-
 /**
- * 原子地写入一个「不被占用」的文件名。
+ * 原子地写入一个「不被占用」的文件名：既要不覆盖别人，也不能留下半截文件。
  *
- * `uniquePath` + `writeFile` 之间是 TOCTOU：`--concurrency 4` 时两个 worker
- * 可能同时看到同一个空闲名字，后写的把先写的覆盖掉。这里用 O_EXCL 创建来抢名，
- * 抢不到就换下一个序号，不存在「检查后又被别人占了」的窗口。
+ * 只有 `O_EXCL` 能保证不覆盖（`existsSync` 之后到写入之间是 TOCTOU 窗口，
+ * `--concurrency 4` 实测会覆盖）。但直接往最终名字里写，进程被 Ctrl-C / 磁盘满时
+ * 会留下一个**名字正常、内容是半截**的图——比报错更糟，因为它看起来是成功的。
+ *
+ * 所以：先写 `.part`，再 `link` 到最终名字。`link` 是原子的，目标已存在会 EEXIST，
+ * 既拿到「不覆盖」的语义，又保证「要么完整、要么不存在」。
  */
 export function writeFileUnique(file, buf) {
   const dir = path.dirname(file);
   const ext = path.extname(file);
   const stem = path.basename(file, ext);
-  for (let i = 0; i < 1000; i += 1) {
-    const candidate = i === 0 ? file : path.join(dir, `${stem}-${i}${ext}`);
+  const tmp = path.join(dir, `.${stem}.${process.pid}.part`);
+  fs.writeFileSync(tmp, buf);
+  try {
+    for (let i = 0; i < 1000; i += 1) {
+      const candidate = i === 0 ? file : path.join(dir, `${stem}-${i}${ext}`);
+      try {
+        fs.linkSync(tmp, candidate);
+        return candidate;
+      } catch (err) {
+        if (err.code === "EEXIST") continue;
+        // 个别文件系统（部分网络盘 / exFAT）不支持硬链接：退回「独占创建再写」
+        // SMB/FUSE/exFAT 对 link() 常返回 ENOTSUP/EOPNOTSUPP；漏掉它们，
+        // 「为不支持硬链接的文件系统准备的退路」在最需要时恰好不生效
+        if (["EPERM", "ENOSYS", "EXDEV", "EACCES", "ENOTSUP", "EOPNOTSUPP", "EMLINK"].includes(err.code)) {
+          return writeExclusive(candidate, stem, ext, dir, buf, i);
+        }
+        throw err;
+      }
+    }
+    throw new Error(`同名文件过多，无法落盘：${file}`);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+function writeExclusive(candidate, stem, ext, dir, buf, start) {
+  for (let i = start; i < 1000; i += 1) {
+    const target = i === start ? candidate : path.join(dir, `${stem}-${i}${ext}`);
     let fd;
     try {
-      fd = fs.openSync(candidate, "wx");
+      fd = fs.openSync(target, "wx");
     } catch (err) {
       if (err.code === "EEXIST") continue;
       throw err;
@@ -279,14 +285,14 @@ export function writeFileUnique(file, buf) {
       fs.writeFileSync(fd, buf);
       fs.closeSync(fd);
       fd = undefined;
-      return candidate;
+      return target;
     } catch (err) {
       if (fd !== undefined) fs.closeSync(fd);
-      fs.rmSync(candidate, { force: true });
+      fs.rmSync(target, { force: true });
       throw err;
     }
   }
-  throw new Error(`同名文件过多，无法落盘：${file}`);
+  throw new Error(`同名文件过多，无法落盘：${candidate}`);
 }
 
 export async function downloadImage(url, outDir, basename, fallbackExt = ".png", { timeoutMs = 120_000 } = {}) {

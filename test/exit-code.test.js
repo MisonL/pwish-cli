@@ -59,7 +59,12 @@ async function runCLIAsync(args, env) {
   const path = await import("node:path");
   const bin = path.join(import.meta.dirname, "..", "bin", "pwish.js");
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [bin, ...args], { env: { ...process.env, ...env } });
+    // stdin 必须显式断开：否则子进程会继承测试进程的 stdin，
+    // 读 stdin 的命令（如 gen 无提示词时）会一直等，测试挂死
+    const child = spawn(process.execPath, [bin, ...args], {
+      env: { ...process.env, ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (d) => (stdout += d));
@@ -139,4 +144,23 @@ test("--json 模式下错误也输出机器可读 JSON（stdout），退出码�
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("--json=true 与 --json 一样输出错误 JSON；-- 之后的 --json 不算", async () => {
+  const repo = await import("node:path");
+  const bin = repo.join(import.meta.dirname, "..", "bin", "pwish.js");
+  const env = { PWISH_TOKEN: "", PWISH_CONFIG_DIR: "/tmp/pwish-json-none", PWISH_NO_AUTO_UPGRADE: "1" };
+
+  const inline = await runCLIAsync(["gen", "--json=true"], env);
+  assert.equal(inline.status, 2);
+  assert.ok(inline.stdout.trim().startsWith("{"), `--json=true 也要有 JSON，实际 stdout=${JSON.stringify(inline.stdout)}`);
+  assert.equal(JSON.parse(inline.stdout).error.code.length > 0, true);
+
+  const off = await runCLIAsync(["gen", "--json=0"], env);
+  assert.equal(off.stdout.trim(), "", "--json=0 是关闭，不该输出 JSON");
+
+  // `--` 之后是位置参数：不是 json 开关（用本地就失败的命令，别触网）
+  const positional = await runCLIAsync(["gen", "--", "--json"], env);
+  assert.doesNotMatch(positional.stdout, /^\s*\{/, "位置参数 --json 不该被当成开关");
+  assert.ok(bin.length > 0);
 });

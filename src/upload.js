@@ -44,7 +44,8 @@ const UPLOAD_MEMO_LIMIT = 200; // 批量跑上千张图时，避免缓存无限�
 export async function uploadFile(client, file, prefix = "pub/tasks/input/llm_chats") {
   const abs = path.resolve(file);
   const stat = fs.statSync(abs);
-  if (!stat.isFile()) throw new Error(`不是文件：${abs}`);
+  // 传了目录/设备文件是「输入不可用」，属于参数错误（退出码 2），不是任务失败（1）
+  if (!stat.isFile()) throw new UserError(`不是文件：${abs}`, "NO_FILE");
   // 本地上限：文件的边界问题属于「输入不可用」，退出码按 2 报，不要混成任务失败
   if (stat.size > 20 * 1024 * 1024) {
     const mb = (stat.size / 1024 / 1024).toFixed(1);

@@ -33,8 +33,15 @@ export function childEnv(env = process.env) {
  * npx / 项目内 node_modules 运行、以及被钉住版本安装的情况都不该被静默「升级」——
  * 用户可能只是想临时试一次，或刻意锁定版本。
  */
-export function isGlobalInstall(url = import.meta.url) {
-  return String(url).includes("node_modules/pwish-cli/") || String(url).includes("node_modules\\pwish-cli\\");
+export function isGlobalInstall(url = import.meta.url, env = process.env) {
+  const u = String(url);
+  if (!u.includes("node_modules/pwish-cli/") && !u.includes("node_modules\\pwish-cli\\")) return false;
+  // 在 node_modules 里还不够：`./node_modules/.bin/pwish`（项目本地依赖）也长这样。
+  // 只有落在 npm 全局前缀下才算全局安装，否则一律视为「项目锁定的版本」，不碰。
+  const globalPrefix = env.npm_config_prefix || env.PREFIX || "";
+  if (globalPrefix && u.startsWith(globalPrefix)) return true;
+  // 拿不到前缀时按常见全局路径判断（nvm / Homebrew / 系统 node 全局 lib）
+  return /[\/\\](lib[\/\\]node_modules|\.nvm[\/\\]versions[\/\\]node[\/\\]|npm-global|AppData[\/\\]Roaming[^\/\\]*npm)[\/\\]/i.test(u);
 }
 
 export function shouldAutoUpgrade(env = process.env, { installedGlobally = isGlobalInstall() } = {}) {
@@ -114,6 +121,10 @@ function installDetached(version) {
       resolve(ok);
     };
     try {
+      if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(String(version))) {
+        return done(false); // registry 返回的不是版本号：不拼进命令行
+      }
+      // 带 shell 时参数会被拼进命令串，版本号必须已被上面的正则钉死
       const child = spawn(npmCommand(), ["install", "-g", `pwish-cli@${version}`], {
         detached: true,
         stdio: "ignore",

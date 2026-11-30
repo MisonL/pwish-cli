@@ -50,3 +50,18 @@ export function say(msg) {
 export function json(obj) {
   writeResult(`${JSON.stringify(obj, null, 2)}\n`);
 }
+
+/**
+ * 当前是否处于 --json 模式。
+ *
+ * bin/pwish.js 在出错时需要知道这一点才能输出机器可读的错误；
+ * 以前它在 bin 里裸扫 `process.argv`，于是 `--json=true` 漏判、
+ * `-- --json`（位置参数）误判。真相只有一个：解析后的 flags。
+ */
+let jsonMode = false;
+export function setJsonMode(on) {
+  jsonMode = Boolean(on);
+}
+export function isJsonMode() {
+  return jsonMode;
+}

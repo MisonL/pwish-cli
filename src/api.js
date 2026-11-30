@@ -1,10 +1,11 @@
 import { UserError, loadConfig, resolveToken } from "./config.js";
 import { netFetch } from "./net.js";
+import { log } from "./output.js";
 
 /** Error codes returned by the backend, mapped to stable CLI error names. */
 const API_ERRORS = {
   15546: ["CREDIT_NOT_ENOUGH", "算粒不足（用 `pwish quota` 看余额；可换便宜模型或升级会员）"],
-  15030: ["DAILY_LIMIT_EXCEEDED", "今日免费额度已用完（次日重置；可换模型或升级会员）"],
+  15030: ["DAILY_LIMIT_EXCEEDED", "今日免费额度已用完（可换模型或升级会员；是否回补以站点为准）"],
   15022: ["SENSITIVE_IMAGE", "参考图被判定为敏感图片"],
   "-16": ["IMAGE_POLICY_VIOLATION", "提示词或图片触发了图片安全策略"],
   "-30": ["INVALID_WORDS", "提示词包含违禁词"],
@@ -38,7 +39,8 @@ export class ApiError extends Error {
 /** 幂等 GET 可重试的错误：网络抖动、网关 5xx、限流 429。 */
 export function isRetryable(err) {
   if (!err) return false;
-  if (err.code === "NETWORK_ERROR") return true;
+  // 超时也值得重试一次（服务端偶发慢），但单独打码，脚本能区分「慢」与「断」
+  if (err.code === "NETWORK_ERROR" || err.code === "TIMEOUT") return true;
   // 关键：网关错误页通常是 HTML，此时 err.payload 为空，HTTP 码在 err.status 上
   const status = Number(err.status ?? 0);
   if ([429, 500, 502, 503, 504].includes(status)) return true;
@@ -73,7 +75,8 @@ export function createClient(overrides = {}) {
         if (!retryable) throw err;
         // 重试前给一行提示，避免用户以为命令卡死
         const wait = 400 * (attempt + 1);
-        process.stderr.write(`…重试（${err.code === "NETWORK_ERROR" ? err.message.slice(0, 40) : `HTTP ${err.status}`}）\n`);
+        // 走 log()：--quiet 时不该再刷重试提示（原来裸写 stderr 绕过了开关）
+        log(`…重试（${err.code === "TIMEOUT" || err.code === "NETWORK_ERROR" ? err.message.slice(0, 40) : `HTTP ${err.status}`}）`);
         await new Promise((r) => setTimeout(r, wait));
       }
     }
@@ -105,9 +108,10 @@ export function createClient(overrides = {}) {
       // 响应体读取也在超时保护内：只限制首字节会让卡住的 body 无限期挂起
       text = await res.text();
     } catch (err) {
+      const timedOut = err.name === "AbortError";
       throw new ApiError(
-        err.name === "AbortError" ? `请求超时：${path}` : `网络请求失败：${err.message}`,
-        { code: "NETWORK_ERROR", payload: { url, cause: String(err) } },
+        timedOut ? `请求超时：${path}` : `网络请求失败：${err.message}`,
+        { code: timedOut ? "TIMEOUT" : "NETWORK_ERROR", payload: { url, cause: String(err) } },
       );
     } finally {
       clearTimeout(timer);

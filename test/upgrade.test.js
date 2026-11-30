@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { compareVersion, runUpgradeCheck } from "../src/upgrade.js";
+import { compareVersion, isGlobalInstall, runUpgradeCheck } from "../src/upgrade.js";
 
 function tmpCache(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-up-"));
@@ -216,4 +216,40 @@ test("升级子进程拿不到 PWISH_TOKEN", async () => {
   assert.equal(env.PWISH_TOKEN, undefined, "凭据不能交给从网络装包并执行安装脚本的子进程");
   assert.equal(env.PWISH_API_BASE, undefined);
   assert.equal(env.PATH, "/bin");
+});
+
+test("项目本地依赖（./node_modules/.bin/pwish）不被当成全局安装", () => {
+  const local = "file:///Users/x/proj/node_modules/pwish-cli/bin/pwish.js";
+  assert.equal(isGlobalInstall(local, {}), false, "项目内依赖不该触发全局升级");
+  assert.equal(isGlobalInstall(local, { npm_config_prefix: "/usr/local" }), false, "不在全局前缀下就不是全局");
+
+  const global = "file:///usr/local/lib/node_modules/pwish-cli/bin/pwish.js";
+  assert.equal(isGlobalInstall(global, {}), true, "系统全局 lib 目录应识别为全局");
+
+  const nvm = "file:///Users/x/.nvm/versions/node/v24.22.1/lib/node_modules/pwish-cli/bin/pwish.js";
+  assert.equal(isGlobalInstall(nvm, {}), true, "nvm 全局应识别为全局");
+  assert.equal(isGlobalInstall(nvm, { npm_config_prefix: "/Users/x/.nvm/versions/node/v24.22.1" }), true);
+});
+
+test("registry 给的版本号不是 semver 时不触发安装", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-up-badver-"));
+  const cache = path.join(dir, "cache.json");
+  try {
+    const out = await runUpgradeCheck({
+      current: "0.0.1",
+      cacheFile: cache,
+      now: Date.now(),
+      env: {},
+      installedGlobally: true,
+      // 恶意/异常响应：不是版本号
+      fetchImpl: async () => ({ ok: true, text: async () => JSON.stringify({ version: "1.2.3; rm -rf /" }) }),
+      install: async () => {
+        throw new Error("不该安装");
+      },
+    });
+    assert.ok(!out.upgrading, "不该把非版本号拼进命令去安装");
+    assert.equal(out.latest, "1.2.3; rm -rf /", "仍可展示给用户看");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

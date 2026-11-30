@@ -30,3 +30,4 @@ test("help 里列出的全局开关与实现一致", () => {
     assert.ok(text.includes(flag), `help 里缺少 ${flag}`);
   }
 });
+

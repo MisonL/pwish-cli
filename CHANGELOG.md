@@ -5,6 +5,61 @@
 
 ## [Unreleased]
 
+## [0.24.3] - 2026-11-30
+
+第二轮审查（含 Orca codex worker 与本地 subagent）的产出。主题：**花钱之前先把能本地拦的都拦住**，
+以及把「文档承诺」和「代码实际」之间剩下的缝补上。
+
+### Fixed（会在动手之后才发现的输入问题）
+
+- **`-o` 指向不可写目录或普通文件时，要等图生成完才失败**：任务已建、额度已扣，用户只拿到
+  一句 `EACCES`。现在在**建任务之前**就验目录可写，退出码 2。实测 `-o` 给只读目录/
+  普通文件时不再产生任何任务
+- **`expand` 四边比例不校验**：`--right abc` 被当成 0、`--left 1e999` 变 `Infinity`→JSON `null`，
+  照样建付费任务，用户以为扩了右边其实只扩了左边。现在本地按 0–3 的有限数字校验，
+  `--to` 与四边同时给直接报错（以前其中一组被静默忽略）
+- **同一张图的硬链接 / 大小写变体重复扣额度**：去重键从「真实路径」换成 `dev:ino`。
+  macOS APFS / Windows NTFS 上 `Foo.jpg` 与 `foo.JPG` 是同一文件，硬链接同理
+
+### Fixed（错误契约与额度语义）
+
+- **`--json=true` 时错误 JSON 丢失**：`bin/pwish.js` 原来裸扫 `process.argv`，对 `--json=true`
+  漏判、对 `-- --json`（位置参数）误判。改读解析后的 flags。实测三种写法现在都对
+- **`history --json` 的 `total` 是假的**（恒等于本次条数）：改为透传服务端总数，拿不到就是
+  `null`；新增 `returned`。翻页判定也改用服务端 `total`——原来服务端把 `per_page` 压小时，
+  第一页就误判「没有更多」
+- **`waitForTasks` 的「连续空结果」保护永不触发**：`missCount` 在成功分支被清零，
+  服务端恒返回空时任务会一路空转到超时
+- **超时被归类成 `NETWORK_ERROR`**（`TIMEOUT` 是死代码）：现在单独打 `TIMEOUT`，
+  脚本能区分「慢」和「断」；重试提示改走 `log()`，不再绕过 `--quiet`
+- **`link()` 回退漏了 `ENOTSUP/EOPNOTSUPP`**：SMB/FUSE/exFAT 上「为不支持硬链接准备的退路」
+  恰好不生效，整次下载失败
+- `--json` 下额度行不再静默消失：现在由文档明确写清 `--json` 不带额度行，要看额度用 `quota`
+
+### Fixed（会误导人的文档）
+
+- README 声称内置 **LevelDB/Snappy 自实现**——源码里根本不存在（全仓检索除这两行外零命中）
+- README 的 `--size` 仍漏 `4K`（同一问题上一版只修了 SKILL.md）；比例补 `970:600`
+- 包体积 `79 kB` → 实测 **125 kB**；`Node ≥ 20` → **≥ 20.11**（测试用到 `import.meta.dirname`）
+- 「项目内 `node_modules` 一律跳过升级」与实现相反：`isGlobalInstall` 只判断路径含
+  `node_modules/pwish-cli/`，项目本地依赖也满足 → 会偷偷装一份全局包。
+  现在与 npm 全局前缀比对，本地依赖一律不动；registry 返回的版本号也先过 semver 校验再拼命令行
+- `--mode` 的作用域写清：套图/详情图**无条件下发** `pattern`，不受「只有两个模型族」限制
+- 「次日重置」的承诺与 README/SKILL 自己的口径打架，CLI 文案改为「是否回补以站点为准」
+- 去褶皱的 `--alpha` 开关**不存在**，SKILL 却教用户传；改为「CLI 固定 alpha=0」
+- `quota` 的设计任务/图片工具条目数写错（4 / 14）
+
+### Changed
+
+- `writeFileAtomic`、`uniquePath` 已是死代码（职责被 `writeFileUnique` 取代），删除；
+  其测试迁移到 `writeFileUnique`（验证「同名换名、原文件不变」）
+- `pwish login` 的 `auth-server` 改为懒加载：它 import `node:http` 实测 400ms+，
+  而只有登录需要它。启动中位数 881ms → 706ms
+
+### Tests
+
+- 274 → **276**
+
 ## [0.24.2] - 2026-11-30
 
 skill 文档复核：把「写错了也不会报错」的说明书纳入门禁。

@@ -22,14 +22,16 @@ import {
   TARGET_ASPECT,
   TRANSLATE_LANGS,
 } from "./tools.js";
-import { log, say, json, cyan, green, yellow, dim, reset, setQuiet } from "./output.js";
+import { log, say, json, cyan, green, yellow, dim, reset, setQuiet, setJsonMode } from "./output.js";
 import { timestamp, safeName } from "./filename.js";
 import { PLANNED, plannedNotice } from "./planned.js";
 import { isFreeTool } from "./quota.js";
 import { sniffImageExt } from "./imagebytes.js";
 import { loadConfig, saveConfig, readCachedUser, writeCachedUser, UserError, CONFIG_PATH, userIdOfToken } from "./config.js";
 import { createClient, loginWithToken, ApiError } from "./api.js";
-import { startAuthServer, openBrowser } from "./auth-server.js";
+// auth-server 会拉起 node:http（实测 import 就要 400ms+），只有 login 需要它，
+// 放在这里懒加载，普通命令的启动时间少一半。
+const loadAuth = () => import("./auth-server.js");
 import { MODELS, RATIOS, SUITE_SCENES, SUITE_SITES, resolveModel, buildImageMessagePayload } from "./models.js";
 import { uploadFiles } from "./upload.js";
 import {
@@ -71,6 +73,7 @@ async function persistToken(token, { json: asJson = false } = {}) {
 
 async function oauthLogin(args) {
   const timeoutMs = timeoutMsOf(args, 600);
+  const { startAuthServer, openBrowser } = await loadAuth();
   let auth;
   try {
     const port = numberFlag(args.flags.port, { flag: "--port", min: 0, max: 65535, integer: true, fallback: 0 });
@@ -564,8 +567,17 @@ function toolOptions(name, args, image) {
     if (opts.to && !TARGET_ASPECT[opts.to]) {
       throw new UserError(`不支持的目标画幅：${opts.to}（可用：${Object.keys(TARGET_ASPECT).join(" / ")}）`, "BAD_RATIO");
     }
+    // 四边比例必须在本地校验：以前直接透传字符串，`--right abc` 会被服务端当成 0、
+    // `--left 1e999` 会变成 Infinity→JSON null，用户以为扩了右边，其实只扩了左边还付了费。
     for (const edge of ["left", "right", "top", "bottom"]) {
-      if (args.flags[edge] !== undefined) opts[edge] = args.flags[edge];
+      const raw = args.flags[edge];
+      if (raw === undefined || raw === "") continue;
+      opts[edge] = numberFlag(raw, { flag: `--${edge}`, min: 0, max: 3 });
+      if (!Number.isFinite(opts[edge])) throw new UserError(`--${edge} 需要有限数字`, "BAD_NUMBER");
+    }
+    // --to 与四边比例是两条互斥路线：同时给会让其中一组被静默忽略
+    if (opts.to && ["left", "right", "top", "bottom"].some((e) => opts[e] !== undefined)) {
+      throw new UserError("--to 与 --left/--right/--top/--bottom 只能二选一", "BAD_RATIO");
     }
   }
   if (name === "translate") {
@@ -636,9 +648,39 @@ async function downloadWithRetry(url, outDir, base, ext, { retries = 2 } = {}) {
   throw last;
 }
 
+
+/**
+ * 输出目录必须在**动手之前**验好：任务一旦建单，额度就扣了。
+ * 之前 `-o` 指向不可写目录或普通文件时，要等图生成完下载失败才发现——
+ * 用户花了额度，只拿到一句 EACCES。
+ */
+export function ensureOutDir(dir) {
+  const abs = path.resolve(dir);
+  try {
+    fs.mkdirSync(abs, { recursive: true });
+  } catch (err) {
+    if (err.code === "EEXIST") throw new UserError(`输出路径已存在且不是目录：${abs}`, "BAD_OUT_DIR");
+    throw new UserError(`无法创建输出目录 ${abs}：${err.message}`, "BAD_OUT_DIR");
+  }
+  const probe = path.join(abs, `.pwish-write-test-${process.pid}`);
+  try {
+    fs.writeFileSync(probe, "");
+    fs.rmSync(probe, { force: true });
+  } catch (err) {
+    throw new UserError(`输出目录不可写 ${abs}：${err.message}\n换个目录：pwish ... -o ~/Downloads`, "BAD_OUT_DIR");
+  }
+  return abs;
+}
+
+/** 解析输出目录；需要落盘时顺带验证可写。 */
+function resolveOutDir(args, { willDownload = true } = {}) {
+  const dir = args.flags.out || args.flags.o || loadConfig().outDir;
+  return willDownload ? ensureOutDir(dir) : dir;
+}
+
 async function runToolOnce(client, name, image, args, { quiet = false } = {}) {
   const tool = TOOLS[name];
-  const outDir = args.flags.out || args.flags.o || loadConfig().outDir;
+  const outDir = resolveOutDir(args, { willDownload: !args.flags["no-download"] });
   const opts = toolOptions(name, args, image);
 
   if (!quiet) log(`${dim}${tool.label}：${path.basename(image)}`);
@@ -758,9 +800,17 @@ export function collectInputs(parts) {
     const abs = path.resolve(file);
     let key = abs;
     try {
-      key = fs.realpathSync(abs);
+      // 用 inode 做键而不是路径：大小写不敏感的文件系统（macOS APFS / Windows NTFS）
+      // 上 `Foo.jpg` 与 `foo.JPG` 是同一个文件，硬链接也是同一个 inode。
+      // 以前用 realpath 当键，这两种情况都会被当成两张图 → 上传两次、扣两次额度。
+      const st = fs.statSync(abs);
+      key = `${st.dev}:${st.ino}`;
     } catch {
-      /* 已存在性检查在前面，realpath 失败就退回 resolve 结果 */
+      try {
+        key = fs.realpathSync(abs);
+      } catch {
+        /* 已存在性检查在前面，realpath 失败就退回 resolve 结果 */
+      }
     }
     if (seen.has(key)) return;
     seen.add(key);
@@ -1005,7 +1055,7 @@ async function cmdGenBatch(args) {
   });
   const count = parseImageCount(args.flags.n);
   const timeoutMs = timeoutMsOf(args, 300);
-  const outDir = args.flags.out || args.flags.o || loadConfig().outDir;
+  const outDir = resolveOutDir(args, { willDownload: !args.flags["no-download"] });
   if (!["economy", "stable"].includes(pattern)) throw new UserError("--mode 只能是 economy 或 stable");
   if (!RATIOS.includes(ratio)) throw new UserError(`--ratio 不支持 ${ratio}，可用：${RATIOS.join(", ")}`);
 
@@ -1166,7 +1216,7 @@ async function cmdGen(args) {
     if (!fs.existsSync(img)) throw new UserError(`参考图不存在：${img}`, "NO_FILE");
   }
   if (images.length) precheckImages(images);
-  const outDir = args.flags.out || args.flags.o || loadConfig().outDir;
+  const outDir = resolveOutDir(args, { willDownload: !args.flags["no-download"] });
   const timeoutMs = timeoutMsOf(args, 300);
   const client = clientFromConfig(args.flags);
 
@@ -1337,7 +1387,7 @@ async function cmdSuite(args) {
     if (!fs.existsSync(img)) throw new UserError(`商品图不存在：${img}`, "NO_FILE");
   }
   precheckImages(images);
-  const outDir = args.flags.out || args.flags.o || loadConfig().outDir;
+  const outDir = resolveOutDir(args, { willDownload: !args.flags["no-download"] });
   const timeoutMs = timeoutMsOf(args, 900);
   const client = clientFromConfig(args.flags);
 
@@ -1482,7 +1532,7 @@ async function cmdDetail(args) {
     if (!fs.existsSync(img)) throw new UserError(`商品图不存在：${img}`, "NO_FILE");
   }
   precheckImages(images);
-  const outDir = args.flags.out || args.flags.o || loadConfig().outDir;
+  const outDir = resolveOutDir(args, { willDownload: !args.flags["no-download"] });
   const timeoutMs = timeoutMsOf(args, 900);
   const client = clientFromConfig(args.flags);
 
@@ -1644,22 +1694,33 @@ async function cmdHistory(args) {
   const perPage = numberFlag(args.flags.limit, { flag: "--limit", min: 1, max: 100, integer: true, fallback: 20 });
   let items = [];
   let truncated = false;
+  let serverTotal = null; // 服务端给的总数，没有就是 null（不编造）
   if (args.flags.all) {
     // --all：翻页拉全量（最多 20 页，避免无限循环）
     for (let page = 1; page <= 20; page += 1) {
       const data = await listConversations(client, { page, perPage });
       const batch = data?.items || [];
       items = items.concat(batch);
-      if (batch.length < perPage) break;
-      if (page === 20) truncated = true;
+      if (typeof data?.total === "number") serverTotal = data.total;
+      // 服务端可能把 per_page 压到比请求值小（常见保护），此时只看 batch.length < perPage
+      // 会在第一页就误判「没有更多」。优先用 total 判定，再退回「不满一页」。
+      if (serverTotal !== null) {
+        if (items.length >= serverTotal) break;
+      } else if (batch.length < perPage) {
+        break;
+      }
+      if (!batch.length) break;
+      if (page === 20 && (serverTotal === null || items.length < serverTotal)) truncated = true;
     }
   } else {
     const page = numberFlag(args.flags.page, { flag: "--page", min: 1, integer: true, fallback: 1 });
     const data = await listConversations(client, { page, perPage });
     items = data?.items || [];
+    if (typeof data?.total === "number") serverTotal = data.total;
   }
   if (args.flags.json) {
-    json({ items, truncated, total: items.length });
+    // total 是「站点会话总数」，不是本次返回条数；拿不到就 null，别用 items.length 冒充
+    json({ items, truncated, total: serverTotal, returned: items.length });
     return 0;
   }
   if (!items.length) return say("暂无历史会话"), 0;
@@ -1700,7 +1761,7 @@ async function cmdDownload(args) {
   const id = args._[1];
   if (!id) throw new UserError("用法：pwish download <task_id|conversation_id> [-o dir]");
   const client = clientFromConfig(args.flags);
-  const outDir = args.flags.out || args.flags.o || loadConfig().outDir;
+  const outDir = resolveOutDir(args, { willDownload: !args.flags["no-download"] });
   const resolved = await resolveTask(client, id);
   const urls = taskImageUrls(resolved);
   if (!urls.length) {
@@ -1869,6 +1930,8 @@ const require = createRequire(import.meta.url);
 export async function main(argv) {
   const args = parseArgs(argv);
   setQuiet(args.flags.quiet || Boolean(process.env.PWISH_QUIET));
+  // 让 bin 在出错时知道要不要输出 JSON：用解析结果，不再裸扫 argv
+  setJsonMode(args.flags.json);
   const cmd = args._[0] || "help";
   if (args.flags.version || args.flags.v || cmd === "--version" || cmd === "-v") {
     say(`pwish ${require("../package.json").version}`);

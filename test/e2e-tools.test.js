@@ -347,3 +347,17 @@ test("下载始终失败时：退出码 7、保留 URL、不吞掉已生成的�
   assert.match(payload.downloadsFailed[0].url, /dead\.png/);
   assert.deepEqual(fs.readdirSync(outDir), [], "失败不应留下文件");
 });
+
+test("传目录当图片是参数错误（退出码 2），不是任务失败", async (t) => {
+  const { dir } = setup(t);
+  const api = fakeApi();
+  setFetch(api.impl);
+
+  const res = await withEnv({ PWISH_TOKEN: TOKEN, PWISH_API_BASE: "http://127.0.0.1:1/api" }, () =>
+    capture(() => main(["cutout", dir, "-o", path.join(dir, "out")])),
+  );
+  assert.equal(res.code, 2, `目录应属参数错误，实际 ${res.code}`);
+  assert.match(res.out, /不是文件/);
+  // 额度预检会先打一次只读接口；关键是**不该建任务**（那才会扣额度）
+  assert.equal(api.calls.filter((c) => c.method === "POST").length, 0, "不该建任务，也不该上传");
+});

@@ -95,7 +95,7 @@ pwish gen "<提示词>" [-i 参考图 ...] [-m 模型] [-r 比例] [-s 2K] [--mo
 | `-m/--model` | `gemini-3`(默认) `nano-banana-pro` `nano-banana-2-lite` `gpt-image-2` `gpt-image-1.5` `seedream-5-pro` … | `pwish models` 看全表 |
 | `-r/--ratio` | `auto`(默认) `1:1` `3:4` `4:3` `9:16` `16:9` `2:3` `3:2` | 参考图是商品图时，`1:1` 最稳妥 |
 | `-s/--size` | `1K` `2K`(默认) `2K+` `4K` | 实际像素由比例×档位决定，2K 约 2048px；4K 更贵也更慢 |
-| `--mode` | `economy`(默认) `stable`(稳定) | 只有 `gpt-image-2` 与 nano-banana 系列会真正下发 `pattern`；gpt-image-1.5 / seedream / flux 传了无效。stable 的出图与计费差异未实测 |
+| `--mode` | `economy`(默认) `stable`(稳定) | `gen` 里只有 `gpt-image-2` 与 nano-banana 系列会真正下发 `pattern`（套图/详情图无条件下发）；gpt-image-1.5 / seedream / flux 传了无效。stable 的出图与计费差异未实测 |
 | `-n` | 整数，默认 1 | 同提示词并发出多张 |
 | `-o/--out` | 目录，默认 `out/` | 下载目录 |
 | `--json` | 开关 | 机器可读输出，便于后续处理 |
@@ -205,7 +205,7 @@ pwish detail -i ./product.jpg --selling "简约白瓷马克杯 350ml，可微波
 - **拼图**：站点是前端 canvas 合成，没有服务端接口，CLI 不做；需要排版时建议用 `pwish suite` 出图后自行拼接。
 - **幽灵模特 / 平铺图**：同一件衣服分别出「隐形人台」和「铺平」效果，底层是同一个外部编辑接口，
   用 `from` 和 `quality` 区分；`--ratio` 只接受站点画幅（1:1 / 3:4 / 4:3 / 16:9 等）。
-- **去褶皱**：`alpha` 是 0 以上数字，传布尔会被服务端拒（`must be equal or greater than 0`）。
+- **去褶皱**：CLI 固定下发 `alpha=0`（没有 `--alpha` 开关；服务端要求是 0 以上数字）。
 - **商品还原/白底**：服务端**硬性要求正好 2 张源图**，少一张多一张都会报
   `product-restore requires exactly 2 source images`；用 `-i` 传两次。`--size` 控制画幅（默认 1:1）。
 - **图片翻译**：默认中译英（`--from CHS --to ENG`），语言码用三字母大写（CHS/CHT/ENG/JPN/KOR/FRA/DEU/
@@ -251,7 +251,7 @@ pwish queue                       # 服务端队列状态
 | 现象 / 错误码 | 处理 |
 |---|---|
 | `CREDIT_NOT_ENOUGH` | 算粒不足。减少张数/换便宜模型（`gpt-image-2`、`nano-banana-2-lite`），或让用户充值 |
-| `DAILY_LIMIT_EXCEEDED` | 今日免费额度用完，换模型或明天再试 |
+| `DAILY_LIMIT_EXCEEDED` | 今日免费额度用完，换模型或升级会员。**不要替用户承诺「明天就恢复」**——回补规则以站点为准 |
 | `INVALID_WORDS` / `IMAGE_POLICY_VIOLATION` | 提示词/图片违规。**改写提示词**（去掉品牌名、真人明星、敏感词），不要原样重试 |
 | `SENSITIVE_IMAGE` | 参考图被判敏感，换一张图 |
 | `UNAUTHORIZED` / 退出码 3 | 登录态过期 → 重新 `pwish login` |
