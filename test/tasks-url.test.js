@@ -170,3 +170,27 @@ test("落盘扩展名以真实字节为准：URL 写 .png 但内容是 JPEG 时�
   const files = fs.readdirSync(dir);
   assert.deepEqual(files, [path.basename(saved.file)], "不该留下扩展名不符的 .png 空壳");
 });
+
+test("并发下载同名结果不会互相覆盖（O_EXCL 抢名）", async (t) => {
+  const { downloadImage } = await import("../src/tasks.js");
+  const { setFetch, resetFetch } = await import("../src/net.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-race-"));
+  t.after(() => {
+    resetFetch();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 5, 5]);
+  setFetch(async () => ({
+    ok: true,
+    status: 200,
+    arrayBuffer: async () => png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength),
+  }));
+
+  // 4 个 worker 用同一个 basename：以前「检查空闲 → 写入」之间有窗口，会覆盖成 1 个文件
+  const urls = ["a", "b", "c", "d"].map((n) => `https://x.aliyuncs.com/${n}.png`);
+  const saved = await Promise.all(urls.map(() => downloadImage(urls[0], dir, "same", ".png")));
+
+  const files = fs.readdirSync(dir);
+  assert.equal(files.length, 4, `4 次下载应落 4 个文件，实际 ${files.length}：${files.join(", ")}`);
+  assert.equal(new Set(saved.map((s) => s.file)).size, 4, "每次都要拿到不同的路径");
+});

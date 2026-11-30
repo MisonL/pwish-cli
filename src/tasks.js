@@ -255,6 +255,40 @@ export function uniquePath(file) {
   throw new Error(`同名文件过多，无法落盘：${file}`);
 }
 
+/**
+ * 原子地写入一个「不被占用」的文件名。
+ *
+ * `uniquePath` + `writeFile` 之间是 TOCTOU：`--concurrency 4` 时两个 worker
+ * 可能同时看到同一个空闲名字，后写的把先写的覆盖掉。这里用 O_EXCL 创建来抢名，
+ * 抢不到就换下一个序号，不存在「检查后又被别人占了」的窗口。
+ */
+export function writeFileUnique(file, buf) {
+  const dir = path.dirname(file);
+  const ext = path.extname(file);
+  const stem = path.basename(file, ext);
+  for (let i = 0; i < 1000; i += 1) {
+    const candidate = i === 0 ? file : path.join(dir, `${stem}-${i}${ext}`);
+    let fd;
+    try {
+      fd = fs.openSync(candidate, "wx");
+    } catch (err) {
+      if (err.code === "EEXIST") continue;
+      throw err;
+    }
+    try {
+      fs.writeFileSync(fd, buf);
+      fs.closeSync(fd);
+      fd = undefined;
+      return candidate;
+    } catch (err) {
+      if (fd !== undefined) fs.closeSync(fd);
+      fs.rmSync(candidate, { force: true });
+      throw err;
+    }
+  }
+  throw new Error(`同名文件过多，无法落盘：${file}`);
+}
+
 export async function downloadImage(url, outDir, basename, fallbackExt = ".png", { timeoutMs = 120_000 } = {}) {
   fs.mkdirSync(outDir, { recursive: true });
   const safeUrl = assertSafeUrl(url);
@@ -289,8 +323,7 @@ export async function downloadImage(url, outDir, basename, fallbackExt = ".png",
   const sniffed = sniffImageExt(buf);
   const sniffedFile =
     sniffed && path.extname(file).toLowerCase() !== sniffed ? `${file.slice(0, -path.extname(file).length)}${sniffed}` : file;
-  const finalFile = uniquePath(sniffedFile);
-  writeFileAtomic(finalFile, buf);
+  const finalFile = writeFileUnique(sniffedFile, buf);
   return { file: finalFile, bytes: buf.length };
 }
 
@@ -302,33 +335,40 @@ async function getSuiteTask(client, taskId) {
 
 /** 任务详情解析：先试对话式任务，再试套图/详情图，最后试会话。 */
 export async function resolveTask(client, id) {
+  // 登录态失效与网络故障不是「这个 id 不存在」，必须原样抛出：
+  // 否则 `pwish task <id>` 会把「token 过期」报成「任务不存在，可能已过期」，把人带偏。
+  const rethrowFatal = (err) => {
+    const code = err?.code;
+    if (code === "UNAUTHORIZED" || code === "NETWORK_ERROR" || code === "TIMEOUT") throw err;
+    if (err?.status === 401 || err?.status === 403) throw err;
+  };
   try {
     const map = await batchTasks(client, [id]);
     const item = map[id];
     // 批量接口对未知 id 会返回 state=15021 的占位对象，用 message_id 判断是否真实存在
     if (item && (item.message_id || item.task_id)) return { kind: "image", item };
-  } catch {
-    /* 不是对话式任务 id，继续尝试 */
+  } catch (err) {
+    rethrowFatal(err); // 不是对话式任务 id，继续尝试
   }
   try {
     // 单条消息接口：`pwish show` 给出的是 message_id，用这个才能查到
     const res = await client.request(`tasks/login/image-messages/${id}`, { timeout: 30_000 });
     const item = res.data;
     if (item && (item.message_id || item.task_id || item.answer)) return { kind: "image", item };
-  } catch {
-    /* 过期或不是消息 id */
+  } catch (err) {
+    rethrowFatal(err); // 过期或不是消息 id
   }
   try {
     const item = await getSuiteTask(client, id);
     if (item && (item.items || item.answer)) return { kind: "suite", item };
-  } catch {
-    /* 不是套图/详情图任务 id */
+  } catch (err) {
+    rethrowFatal(err); // 不是套图/详情图任务 id
   }
   try {
     const conv = await getConversation(client, id);
     if (conv) return { kind: "conversation", item: conv };
-  } catch {
-    /* 也不是会话 id */
+  } catch (err) {
+    rethrowFatal(err); // 也不是会话 id
   }
   return null;
 }

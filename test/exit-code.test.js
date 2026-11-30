@@ -46,27 +46,67 @@ test("NO_COLOR 关掉颜色，FORCE_COLOR 强制开", () => {
   assert.ok(forced.stdout.includes("\u001b["), "FORCE_COLOR=1 时应有转义码");
 });
 
-test("task 查不到 id 时退出码 1，且不会抛 ReferenceError", async () => {
-  const { spawnSync } = await import("node:child_process");
+
+/**
+ * 起一个「可达但没有这个 id」的假接口。
+ * 之前这些用例把 API 指向不可达主机（127.0.0.1:1），本意是「查不到」，
+ * 实际测的是「网络失败」——两件事的输出应当不同，不能混着测。
+ */
+
+/** 异步跑 CLI：spawnSync 会阻塞事件循环，同进程的假服务就永远回不了包。 */
+async function runCLIAsync(args, env) {
+  const { spawn } = await import("node:child_process");
   const path = await import("node:path");
   const bin = path.join(import.meta.dirname, "..", "bin", "pwish.js");
-  const res = spawnSync(process.execPath, [bin, "task", "definitely-not-an-id"], {
-    encoding: "utf8",
-    env: { ...process.env, PWISH_TOKEN: "v2,10000001,482,0123456789abcdef0123456789abcdef", PWISH_API_BASE: process.env.PWISH_API_BASE || "http://127.0.0.1:1/api", PWISH_NO_AUTO_UPGRADE: "1" },
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [bin, ...args], { env: { ...process.env, ...env } });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => (stdout += d));
+    child.stderr.on("data", (d) => (stderr += d));
+    child.on("close", (status) => resolve({ status, stdout, stderr }));
   });
+}
+
+async function startEmptyApi() {
+  const http = await import("node:http");
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    // 站点对不存在/过期的 id 返回占位对象，不是 HTTP 错误
+    res.end(JSON.stringify({ status: 15021, message: "task not found", data: {} }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    base: `http://127.0.0.1:${server.address().port}/api`,
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections?.();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+test("task 查不到 id 时退出码 1，且不会抛 ReferenceError", async () => {
+  const api = await startEmptyApi();
+  const res = await runCLIAsync(["task", "definitely-not-an-id"], {
+    PWISH_TOKEN: "v2,10000001,482,0123456789abcdef0123456789abcdef",
+    PWISH_API_BASE: api.base,
+    PWISH_NO_AUTO_UPGRADE: "1",
+  });
+  await api.close();
   assert.equal(res.status, 1, `退出码应为 1，实际 ${res.status}\n${res.stdout}\n${res.stderr}`);
   assert.match(res.stdout, /未找到/);
   assert.doesNotMatch(res.stdout + res.stderr, /is not defined/, "不应出现未定义变量");
 });
 
 test("download 找不到时给出保留期提示，退出码 1", async () => {
-  const { spawnSync } = await import("node:child_process");
-  const path = await import("node:path");
-  const bin = path.join(import.meta.dirname, "..", "bin", "pwish.js");
-  const res = spawnSync(process.execPath, [bin, "download", "definitely-not-an-id"], {
-    encoding: "utf8",
-    env: { ...process.env, PWISH_TOKEN: "v2,10000001,482,0123456789abcdef0123456789abcdef", PWISH_API_BASE: "http://127.0.0.1:1/api", PWISH_NO_AUTO_UPGRADE: "1" },
+  const api = await startEmptyApi();
+  const res = await runCLIAsync(["download", "definitely-not-an-id"], {
+    PWISH_TOKEN: "v2,10000001,482,0123456789abcdef0123456789abcdef",
+    PWISH_API_BASE: api.base,
+    PWISH_NO_AUTO_UPGRADE: "1",
   });
+  await api.close();
   assert.equal(res.status, 1, `退出码应为 1，实际 ${res.status}\n${res.stderr}`);
   // UserError 走 stderr（stdout 保持可管道化）
   assert.match(res.stderr, /只保留 1 小时/);
@@ -81,18 +121,17 @@ test("--json 模式下错误也输出机器可读 JSON（stdout），退出码�
   const bin = path.join(import.meta.dirname, "..", "bin", "pwish.js");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-jsonerr-"));
   try {
-    const res = spawnSync(process.execPath, [bin, "download", "no-such-id", "--json"], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        HOME: dir,
-        PWISH_CONFIG_DIR: path.join(dir, "c"),
-        PWISH_NO_AUTO_UPGRADE: "1",
-        // 有 token 才会走到「找不到任务」这一步，否则先报未登录（3）
-        PWISH_TOKEN: "v2,10000001,482,0123456789abcdef0123456789abcdef",
-      },
+    const api = await startEmptyApi();
+    const res = await runCLIAsync(["download", "no-such-id", "--json"], {
+      HOME: dir,
+      PWISH_CONFIG_DIR: path.join(dir, "c"),
+      PWISH_API_BASE: api.base,
+      PWISH_NO_AUTO_UPGRADE: "1",
+      // 有 token 才会走到「找不到任务」这一步，否则先报未登录（3）
+      PWISH_TOKEN: "v2,10000001,482,0123456789abcdef0123456789abcdef",
     });
-    assert.equal(res.status, 1, "找不到仍然是 1");
+    await api.close();
+    assert.equal(res.status, 1, `找不到仍然是 1\n${res.stdout}\n${res.stderr}`);
     const payload = JSON.parse(res.stdout);
     assert.equal(payload.error.code, "NOT_FOUND");
     assert.match(payload.error.message, /没有找到/);

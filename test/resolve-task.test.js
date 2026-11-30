@@ -99,3 +99,19 @@ test("单条消息接口优先于套图与会话（避免多余请求）", async
   assert.equal(resolved.kind, "image");
   assert.equal(resolved.item.message_id, "m-2");
 });
+
+test("token 失效不能被伪装成「任务不存在」", async () => {
+  const { resolveTask } = await import("../src/tasks.js");
+  const client = {
+    request: async () => {
+      const err = new Error("token 无效或已过期，请重新登录");
+      err.code = "UNAUTHORIZED";
+      throw err;
+    },
+  };
+  await assert.rejects(() => resolveTask(client, "abc"), (err) => {
+    assert.equal(err.code, "UNAUTHORIZED", "登录态问题必须原样抛出，让人知道该重新登录");
+    assert.doesNotMatch(err.message, /不存在/);
+    return true;
+  });
+});
