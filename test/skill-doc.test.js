@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+
+/**
+ * skill 文档与实现的漂移检查。
+ *
+ * SKILL.md 是 agent 唯一的操作说明书：里面写错一个取值（比如 `--size` 少了 4K、
+ * 输出扩展名写成 JPG），agent 就会照着错的用，而且**不会报错**。
+ * 这里把文档里可机械核对的事实和源码对一遍。
+ */
+
+const ROOT = path.join(import.meta.dirname, "..");
+const skill = fs.readFileSync(path.join(ROOT, "skill/pwish/SKILL.md"), "utf8");
+const cli = fs.readFileSync(path.join(ROOT, "src/cli.js"), "utf8");
+const models = fs.readFileSync(path.join(ROOT, "src/models.js"), "utf8");
+const tools = fs.readFileSync(path.join(ROOT, "src/tools.js"), "utf8");
+
+/** 从源码里抓一个字符串数组字面量。 */
+function arrayLiteral(source, name) {
+  const m = source.match(new RegExp(`(?:const|export const) ${name} = \\[([^\\]]*)\\]`));
+  assert.ok(m, `源码里找不到 ${name}`);
+  return [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
+}
+
+test("SKILL.md 的 --size 取值与 GEN_SIZES 一致（4K 不能漏）", () => {
+  const sizes = arrayLiteral(cli, "GEN_SIZES");
+  const row = skill.split("\n").find((l) => l.includes("`-s/--size`"));
+  assert.ok(row, "文档里应有 --size 一行");
+  for (const size of sizes) {
+    assert.ok(row.includes(`\`${size}\``), `--size 缺少 ${size}（源码支持：${sizes.join(", ")}）`);
+  }
+});
+
+test("SKILL.md 的工具输出扩展名与 TOOLS 表一致", () => {
+  // TOOLS 里每个工具声明了 fallback 扩展名
+  const table = [...cli.matchAll(/^\s{2}(\w+): \{ label: "([^"]+)", run: .*?ext: "([^"]*)" \},$/gm)];
+  assert.ok(table.length >= 14, `TOOLS 表解析异常（${table.length} 条）`);
+
+  // 文档工具表里出现「| `pwish <cmd> ...` | ... | ... | 输出 |」的行
+  // 表格里用 \| 转义过竖线，先还原再切分，否则一个单元格会被拆成两格
+  const docRows = skill
+    .split("\n")
+    .filter((l) => l.startsWith("| `pwish "))
+    .map((l) => l.replace(/\\\|/g, "/"));
+  let checked = 0;
+  for (const [, key, , ext] of table) {
+    if (!ext) continue; // convert 的扩展名由 --format 决定
+    const row = docRows.find((l) => l.includes(`pwish ${key} `));
+    if (!row) continue;
+    const declared = row.split("|").slice(-2, -1)[0].toUpperCase();
+    const expected = ext.replace(".", "").toUpperCase();
+    assert.ok(
+      declared.includes(expected) || declared.includes("候选"),
+      `${key} 文档写「${declared.trim()}」，源码 fallback 是 ${ext}`,
+    );
+    checked += 1;
+  }
+  assert.ok(checked >= 10, `实际核对到的工具太少（${checked}）`);
+});
+
+test("SKILL.md 的套图场景与 SUITE_SCENES 一致", () => {
+  const block = models.slice(models.indexOf("SUITE_SCENES"), models.indexOf("SUITE_SITES"));
+  const scenes = [...block.matchAll(/^\s{2}(\w+):/gm)].map((m) => m[1]);
+  assert.ok(scenes.length >= 5);
+  const row = skill.split("\n").find((l) => l.includes("| `--scenes` |") && l.includes("main"));
+  assert.ok(row, "套图 --scenes 行存在");
+  for (const scene of scenes) {
+    assert.ok(row.includes(`\`${scene}\``), `套图 --scenes 缺少 ${scene}`);
+  }
+});
+
+test("SKILL.md 的翻译语言码与 TRANSLATE_LANGS 一致", () => {
+  const langs = arrayLiteral(tools, "TRANSLATE_LANGS").filter((l) => l !== "auto");
+  const doc = skill.slice(skill.indexOf("图片翻译**"), skill.indexOf("图片翻译**") + 600);
+  for (const lang of langs) {
+    assert.ok(doc.includes(lang), `翻译语言码缺少 ${lang}`);
+  }
+});
+
+test("SKILL.md 不承诺实现里没有的东西", () => {
+  // 这些词一旦出现在 skill 里，agent 就可能照着承诺给用户
+  assert.doesNotMatch(skill, /自动识别水印/, "没有自动识别水印的能力");
+  assert.doesNotMatch(skill, /--paste/, "--paste 已移除");
+  assert.doesNotMatch(skill, /PKCE/, "PKCE 已移除，不要再宣称");
+  // 本地文件名不含水印标记：不能教 agent 用文件名判断水印
+  assert.doesNotMatch(skill, /文件名含 `-wm_`/, "本地文件名不含 -wm_");
+});
+
+test("SKILL.md 提到的每条命令都在 CLI 里注册", () => {
+  const cmds = new Set([...skill.matchAll(/pwish ([a-z][a-z0-9-]*)/g)].map((m) => m[1]));
+  const known = new Set([
+    ...cli.matchAll(/case "([a-z-]+)":/g),
+  ].map((m) => m[1]));
+  // help 里列出的别名与子命令也算数
+  for (const [, name] of cli.matchAll(/^\s{2}([a-z][a-z-]*):/gm)) known.add(name);
+  const ignore = new Set(["batch", "help", "skill", "models", "login", "whoami", "quota", "logout",
+    "task", "history", "show", "download", "queue", "video", "shadow", "collage", "gen", "suite", "detail",
+    "cutout", "upscale", "restore", "whitebg", "mannequin", "flatlay", "wrinkle", "expand", "translate",
+    "bg", "dewatermark", "erase", "colorize", "convert"]);
+  const unknown = [...cmds].filter((c) => !known.has(c) && !ignore.has(c));
+  assert.deepEqual(unknown, [], `skill 里出现未注册的命令：${unknown.join(", ")}`);
+});

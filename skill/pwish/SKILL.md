@@ -6,7 +6,7 @@ description: 用 `pwish` 命令行工具调用佐糖（picwish.cn）的图片能
 # 佐糖 AI 设计师（pwish CLI）
 
 本 skill 让你通过 `pwish` 命令行出电商图。生成能力来自 picwish 网页版同源接口，
-算粒/额度按账号走，生成图片**默认带水印**（免费额度）。
+算粒/额度按账号走。免费额度出的图**通常带水印**（以站点显示为准，别拿文件名判断）。
 
 ## 0. 开工前检查（每次都做）
 
@@ -94,8 +94,8 @@ pwish gen "<提示词>" [-i 参考图 ...] [-m 模型] [-r 比例] [-s 2K] [--mo
 | `-i/--image` | 本地文件路径，可重复 | 参考图（商品原图），单文件 ≤ 20MB。会先上传拿 resource_id |
 | `-m/--model` | `gemini-3`(默认) `nano-banana-pro` `nano-banana-2-lite` `gpt-image-2` `gpt-image-1.5` `seedream-5-pro` … | `pwish models` 看全表 |
 | `-r/--ratio` | `auto`(默认) `1:1` `3:4` `4:3` `9:16` `16:9` `2:3` `3:2` | 参考图是商品图时，`1:1` 最稳妥 |
-| `-s/--size` | `1K` `2K`(默认) `2K+` | 实际像素由比例×档位决定，2K 约 2048px |
-| `--mode` | `economy`(默认) `stable`(稳定) | **只有 nano-banana / gpt-image-2 两族会下发 `pattern`**，其余模型传了无效；stable 的出图与计费差异未实测 |
+| `-s/--size` | `1K` `2K`(默认) `2K+` `4K` | 实际像素由比例×档位决定，2K 约 2048px；4K 更贵也更慢 |
+| `--mode` | `economy`(默认) `stable`(稳定) | 只有 `gpt-image-2` 与 nano-banana 系列会真正下发 `pattern`；gpt-image-1.5 / seedream / flux 传了无效。stable 的出图与计费差异未实测 |
 | `-n` | 整数，默认 1 | 同提示词并发出多张 |
 | `-o/--out` | 目录，默认 `out/` | 下载目录 |
 | `--json` | 开关 | 机器可读输出，便于后续处理 |
@@ -159,7 +159,10 @@ pwish detail -i ./product.jpg --selling "简约白瓷马克杯 350ml，可微波
 
 不走对话、不需提示词（`bg` 除外），一张图进、一张图出，几秒到一分钟完成：
 
-| 命令 | 作用 | 必填参数 | 输出 |
+落盘扩展名按**下载到的真实字节**判定（URL 挂 `.png` 而内容是 JPEG 时会存成 `.jpg`），
+下表是常见值，具体以命令输出的文件名为准。
+
+| 命令 | 作用 | 必填参数 | 输出（常见） |
 |---|---|---|---|
 | `pwish cutout ./p.jpg` | 抠图去背景 | — | 透明底 PNG |
 | `pwish upscale ./p.jpg` | 变清晰 / 放大 | — | JPG；`--type photo\|general\|text`，`--scale 2` |
@@ -171,9 +174,9 @@ pwish detail -i ./product.jpg --selling "简约白瓷马克杯 350ml，可微波
 | `pwish expand ./p.jpg --to 16:9` | 图像扩展 / 扩图 | `--to` 或 `--left/--top` | PNG |
 | `pwish translate ./p.jpg --to ENG` | 图片翻译（换字保版式） | `--from/--to` 语言码 | JPG |
 | `pwish bg ./p.jpg --prompt "..."` | AI 换背景（内部先抠图） | `--prompt` | 1-4 张 JPG 候选 |
-| `pwish dewatermark ./p.jpg` | 自动去水印 | — | JPG |
+| `pwish dewatermark ./p.jpg` | 自动去水印 | — | PNG |
 | `pwish erase ./p.jpg --mask ./m.png` | 去杂物 / 擦除 | `--mask` 蒙版图 | PNG；`--strength 1-5` 默认 3 |
-| `pwish colorize ./bw.jpg` | 黑白照片上色 | — | JPG |
+| `pwish colorize ./bw.jpg` | 黑白照片上色 | — | PNG |
 | `pwish convert ./p.png --format jpg` | 格式转换 | — | `jpg/png/webp/bmp/gif` |
 | `pwish batch <工具> <目录>` | 批量跑同一个工具 | 同单图参数 | 同该工具 |
 | `pwish batch gen <目录> --prompt "..."` | 批量生图（每图一张） | `--prompt` 或 `--prompt-file` | 同 gen |
@@ -212,6 +215,8 @@ pwish detail -i ./product.jpg --selling "简约白瓷马克杯 350ml，可微波
   一节能看到每个工具的**当前计数**（已用量字段语义未确认，CLI 不显示）。失败时报 `CREDIT_NOT_ENOUGH`
   通常就是次数用完了。
 - 输出文件默认落在 `out/`，命名 `<原文件名>-<工具名>-<时间戳>`；`--no-download` 只打印 URL。
+  时间戳是**本地时间且含毫秒**（`2026-11-30T12-30-00-123`），跟 `ls -l` 对得上；
+  同名结果会自动加 `-1`/`-2`，并发跑也不会互相覆盖。
 
 ## 4. 结果查询与重下
 
@@ -219,12 +224,16 @@ pwish detail -i ./product.jpg --selling "简约白瓷马克杯 350ml，可微波
 走 `history` → `show <会话id>` → `download <会话id>` 重新取图。
 
 ```bash
-pwish history [--limit 20]        # 历史会话（30 天内）
+pwish history [--limit 20]        # 历史会话（默认每页 20 条）
+pwish history --all               # 翻页拉全量（最多 20 页；到顶会明确提示被截断）
 pwish show <conversation_id>      # 会话里每条任务与图片 URL
 pwish task <task_id> [...]        # 任务状态（state=1 完成）
 pwish download <task_id|conversation_id> -o dir   # 重新下载（OSS URL 会过期，及时下）
 pwish queue                       # 服务端队列状态
 ```
+
+`pwish history --json` 输出 `{items, truncated, total}`——**用 `truncated` 判断是否还有更早的会话**，
+不要拿 `items.length` 当总数。
 
 ### 额度语义速查
 
@@ -233,6 +242,9 @@ pwish queue                       # 服务端队列状态
 - 额度接口有传播延迟：刚跑完回读可能还是旧值，看到「站点计数暂未更新」属正常。
 - `--dry-run` 会做本地校验（模型、比例、语言、画幅、文件存在性、0 字节/超大文件），
   校验不过退出码 2；通过才真正上传。
+- **预检按「本次需要几次」算**：`gen -n 3` 在只剩 2 次时会被直接拦下（不是跑到第三张才失败）；
+  `suite` / `detail` 按场景数算。
+- **`bg` 是两步**：内部先抠图再换背景，两个额度都得有；抠图用完时会在本地就拦下。
 
 ## 5. 出错怎么办
 
@@ -245,9 +257,12 @@ pwish queue                       # 服务端队列状态
 | `UNAUTHORIZED` / 退出码 3 | 登录态过期 → 重新 `pwish login` |
 | 退出码 7 | 部分成功：有任务失败或下载失败。**看输出里的 URL**（额度已消耗，别重复生成）；`--json` 读 `downloadsFailed` |
 | 等待超时（退出码 1） | 任务还在排队：用 `pwish task <id>` 或 `pwish queue` 看，别重复提交 |
+| `gen -n N` 中途建任务失败 | 前面已建的任务**不会丢**：CLI 会继续等它们并下载，`--json` 的 `taskIds` 给出全部 id（额度已扣，别重跑） |
 | `task` / `download` 报「未找到」 | 任务详情超过 1 小时就没了。先 `pwish history` 找会话，再 `pwish show <会话id>` 或 `pwish download <会话id>` |
 | 退出码 4 / 提示「尚未实现」 | 这是预留入口（`video` / `shadow` / `collage` / `batch suite`）。**不要反复重试**，把提示里的替代方案转告用户；有额度可帮忙实测或提 PR |
 | `INVALID_PARAM` | 参数不对：检查 `--ratio/--size/--scenes` 取值 |
+| 任何错误 + `--json` | 失败时 stdout 仍是 `{"error":{"code","message"}}`，可直接解析；人看的提示在 stderr |
+| `task` / `download` 报「未找到」但刚登录过 | 先确认不是登录失效：token 过期现在会明确报 `UNAUTHORIZED`，不会伪装成「任务已过期」 |
 
 ### 5.1 失败后的处理顺序（照这个顺序，别跳步）
 
@@ -270,7 +285,7 @@ pwish queue                       # 服务端队列状态
 |---|---|
 | 额度行写着 `（站点计数暂未更新…）` | 额度接口有延迟，或该工具本就不扣次数；**任务已成功**，别当成失败 |
 | 命令超时退出，但没看到错误 | 任务可能还在服务端跑，用 `pwish task` 查，别重新提交 |
-| 结果文件名带 `-wm_` | 是免费额度的水印图，不是下载出错 |
+| 想知道这张图有没有水印 | **不要靠文件名判断**：本地文件名由 CLI 生成（时间戳 + task 前缀），不含水印标记。带不带水印取决于账号权益，以站点页面显示为准 |
 
 ### 5.3 预留功能不要硬试
 
@@ -294,7 +309,9 @@ pwish queue                       # 服务端队列状态
 ## 7. 交付与合规
 
 - 生成文件在 `-o` 目录（默认 `out/`），命名 `<时间戳>-<task 前 8 位>.png`；套图带场景名。
-- 免费额度的图**带水印**（文件名含 `-wm_`）。商用/无 watermark 需求 → 提示用户按站点规则升级会员。
+- 免费额度出的图**通常带水印**（站点为了防白嫖会加）。**本地文件名看不出这一点**——
+  文件名是 CLI 自己拼的（时间戳 + task 前缀），没有水印标记，别用「文件名没 -wm_」当作无水印的证据。
+  用户要商用无水印 → 按站点规则升级会员，不要承诺 CLI 能去水印。
 - OSS 图片 URL 有签名有效期（约 2 小时），需要长期保存就下载到本地。
 - 最终回答里给用户：本地文件路径 + 用到的提示词 + 模型/比例/张数 + 消耗的额度。
 
