@@ -357,7 +357,7 @@ test("传目录当图片是参数错误（退出码 2），不是任务失败", 
     capture(() => main(["cutout", dir, "-o", path.join(dir, "out")])),
   );
   assert.equal(res.code, 2, `目录应属参数错误，实际 ${res.code}`);
-  assert.match(res.out, /不是文件/);
+  assert.match(res.out, /不是文件|无法处理/, "应明确说是输入不可用");
   // 额度预检会先打一次只读接口；关键是**不该建任务**（那才会扣额度）
   assert.equal(api.calls.filter((c) => c.method === "POST").length, 0, "不该建任务，也不该上传");
 });

@@ -508,7 +508,14 @@ export function precheckImages(files) {
     const name = path.basename(file);
     let size = 0;
     try {
-      size = fs.statSync(file).size;
+      const st = fs.statSync(file);
+      // 目录/设备文件先说清楚「不是文件」：Windows 上目录的 size 是 0，
+      // 不先判类型就会报成「文件是空的（0 字节）」，把人带偏
+      if (!st.isFile()) {
+        fatal.push(`${name}：不是文件（传目录还是文件？）`);
+        continue;
+      }
+      size = st.size;
     } catch {
       fatal.push(`${name}：无法读取`);
       continue;
