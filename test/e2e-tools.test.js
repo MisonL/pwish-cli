@@ -428,3 +428,52 @@ test("任务进行中会输出中间进度（不是只有结束时一行）", as
   assert.ok(progressLines.length >= 1, `应打印中间进度，实际输出：${lines.join("")}`);
   assert.ok(log, "log 应可用");
 });
+
+test("已知免费工具（convert）跑完不多等 1.8 秒", async (t) => {
+  // 关键：让「跑前」和「跑后」读到**同一个值**，才会触发 sleep(1800)。
+  // convert 实测不扣次数，所以这个分支必然进入——而它是已知免费工具，不该等。
+  const { outDir, a } = setup(t);
+  setFetch(async (url, init = {}) => {
+    const u = String(url);
+    const method = init.method || "GET";
+    if (u.includes("all-free-counts")) {
+      // 前后完全一致的额度快照（数值型：toolRemain 只认 number）
+      return json({ status: 200, data: { document_conversion_num: 5 } });
+    }
+    if (u.includes("authorizations/oss")) {
+      const body = JSON.parse(init.body);
+      const objects = {};
+      for (const name of body.filenames || []) objects[name] = `pub/${name}`;
+      return json({
+        status: 200,
+        data: {
+          bucket: "picwishsz",
+          endpoint: "oss-cn-shenzhen.aliyuncs.com",
+          objects,
+          credential: { access_key_id: "ak", access_key_secret: "sk", security_token: "st" },
+        },
+      });
+    }
+    if (u.startsWith(`${OSS_HOST}/`) && method === "PUT") {
+      return json({ status: 200, data: { resource_id: "res-1", width: 10, height: 10 } });
+    }
+    if (u.includes("image-conversion")) {
+      if (method === "POST") return json({ status: 200, data: { task_id: "conv-1" } });
+      return json({ status: 200, data: { state: 1, progress: 100, image: `${OSS_HOST}/out.png` } });
+    }
+    if (u.startsWith(`${OSS_HOST}/`)) {
+      return { ok: true, status: 200, arrayBuffer: async () => PNG, headers: { get: () => "image/png" } };
+    }
+    return json({ status: 402, message: `未模拟：${method} ${u}` });
+  });
+
+  const started = Date.now();
+  const res = await withEnv({ PWISH_TOKEN: TOKEN, PWISH_API_BASE: "http://127.0.0.1:1/api" }, () =>
+    capture(() => main(["convert", a, "--format", "png", "-o", outDir])),
+  );
+  const elapsed = Date.now() - started;
+  assert.equal(res.code, 0, res.out);
+  assert.ok(elapsed < 1500, `免费工具的额度回读不该等 1.8s，实际 ${elapsed}ms`);
+});
+
+

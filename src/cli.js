@@ -283,8 +283,11 @@ async function quotaAfterRun(client, { kind, key, label, before }) {
     };
     let remain = await readRemain();
     const prev = pickRemain(before, kind, key);
-    // 额度接口有传播延迟：刚跑完可能还是旧值，重读一次再下「未变化」的结论
-    if (typeof remain === "number" && typeof prev === "number" && remain === prev) {
+    // 额度接口有传播延迟：刚跑完可能还是旧值，重读一次再下「未变化」的结论。
+    // 但**实测不扣次数的工具**（格式转换/去水印/扩图）计数本来就永不变，
+    // 再等 1.8s 纯粹是白等——这类直接下结论。
+    const knownFree = kind === "tool" && isFreeTool(key);
+    if (!knownFree && typeof remain === "number" && typeof prev === "number" && remain === prev) {
       await sleep(1800);
       remain = await readRemain();
     }
