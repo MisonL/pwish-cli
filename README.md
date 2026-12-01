@@ -104,7 +104,7 @@ npm i -g pwish-cli@latest        # 手动升级
 ```bash
 npm run verify   # = check + format:check + test + pack:size（与 CI 四步一致）
 npm run check    # 自检：语法 / 未使用 import / 硬编码凭证 / 输出层规范
-npm test         # node --test，285 个用例
+npm test         # node --test，291 个用例
 npm run test:watch
 ```
 
@@ -272,6 +272,8 @@ pwish quota --json                    # 机器可读，含会员到期与算粒�
 # 结构：{ userId, membership{isVip,licenseType,expiredAt}, credits{free,allFree,...},
 #        models{<模型>: 剩余次数}, designer{suite,detail,edit,text2img}, tools{<工具>: 剩余次数} }
 pwish models                          # 模型 / 比例 / 清晰度表
+pwish help --json                     # 机器可读的命令目录（含退出码表与环境变量）
+pwish --version --json                # {name, version}
 
 pwish gen "提示词" -i 参考图 [-m 模型] [-r 比例] [-s 2K] [--mode economy|stable] [-n 张数] [-o 目录]
 pwish suite -i 商品图 [--selling "卖点"] [--site amazon] [--scenes main,core,selling,material,person]

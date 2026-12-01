@@ -5,6 +5,22 @@
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-01
+
+### Added
+
+- **`pwish help --json`**：机器可读的命令目录。以前脚本要发现能力只能正则解析人类可读的 help，
+  那等于把展示层当接口。现在给出 `{version, commands[], aliases, globalFlags, exitCodes, env}`
+  - 来源是真实注册表：图片工具从 `TOOLS` 推导，命令从 `COMMAND_CATALOG` 读，
+    并用测试比对 `main()` 的 switch——**加命令忘了登记会直接红**
+  - 预留功能标 `implemented: false`，脚本不会把 `video`/`shadow`/`collage` 当成能用
+- **`pwish --version --json`** → `{name, version}`
+
+### Tests
+
+- 285 → **291**（新增 6 例：命令覆盖、别名指向、工具扩展名、版本一致、退出码表与 README 对齐、
+  预留功能标注）
+
 ## [0.25.2] - 2026-12-01
 
 ### Docs

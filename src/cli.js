@@ -1888,6 +1888,92 @@ function cmdLogout() {
   return 0;
 }
 
+
+/**
+ * 命令目录：`pwish help --json` 的数据源。
+ *
+ * 为什么不解析 help 的大段模板：那份模板是给人看的，格式随时会调，
+ * 解析它等于把展示层当接口。这里单独维护结构化目录，再用测试钉住
+ * 「switch 里的每个命令都必须在这里出现」——加命令忘了写说明会直接红。
+ */
+const COMMAND_CATALOG = {
+  login: { group: "auth", summary: "打开本机登录页（微信扫码 / 账号密码）", needsLogin: false },
+  logout: { group: "auth", summary: "清除本机登录态", needsLogin: false },
+  whoami: { group: "auth", summary: "查看当前账号（会员身份 / 算粒）", needsLogin: true },
+  quota: { group: "auth", summary: "额度总览：生图模型 / 设计任务 / 图片工具", needsLogin: true },
+  models: { group: "auth", summary: "列出模型 / 比例 / 清晰度", needsLogin: false },
+  skill: { group: "auth", summary: "安装或查看内置 agent skill", needsLogin: false },
+  gen: { group: "generate", summary: "一句话生图（对话式）", needsLogin: true, cost: "按模型计费" },
+  suite: { group: "generate", summary: "电商套图（商品图 → 多场景成套图）", needsLogin: true, cost: "按算粒计费" },
+  detail: { group: "generate", summary: "电商详情图（商品图 → 详情页模块图）", needsLogin: true, cost: "按算粒计费" },
+  batch: { group: "generate", summary: "对一个目录批量跑同一个工具", needsLogin: true },
+  task: { group: "query", summary: "按 id 查询任务/会话状态", needsLogin: true },
+  history: { group: "query", summary: "历史会话（--all 翻页拉全量）", needsLogin: true },
+  show: { group: "query", summary: "查看某个会话里的任务与图片", needsLogin: true },
+  download: { group: "query", summary: "按任务/会话 id 重新下载图片", needsLogin: true },
+  queue: { group: "query", summary: "查看服务端任务队列", needsLogin: true },
+  video: { group: "planned", summary: "视频生成（未实现，账号无额度）", needsLogin: true, implemented: false },
+  shadow: { group: "planned", summary: "AI 阴影（未实现，算粒管线未验证）", needsLogin: true, implemented: false },
+  collage: { group: "planned", summary: "拼图（未实现，站点在浏览器 canvas 合成）", needsLogin: true, implemented: false },
+};
+
+const COMMAND_ALIASES = {
+  me: "whoami",
+  credits: "quota",
+  draw: "gen",
+  create: "gen",
+  taotu: "suite",
+  xiangqing: "detail",
+  ls: "history",
+  dl: "download",
+};
+
+const EXIT_CODES = {
+  0: "成功",
+  1: "任务/接口失败、等待超时、找不到 id、批量有项失败",
+  2: "参数或用法错误",
+  3: "未登录 / 登录态失效",
+  4: "功能预留未实现",
+  7: "部分成功（有任务失败、下载失败或翻页中断）",
+};
+
+/** `pwish help --json` 的载荷；除版本号外全部由真实注册表推导。 */
+export function helpPayload() {
+  const tools = Object.entries(TOOLS).map(([name, t]) => ({
+    name,
+    group: "tool",
+    summary: t.label,
+    needsLogin: true,
+    outputExt: t.ext || null,
+  }));
+  return {
+    name: "pwish",
+    version: require("../package.json").version,
+    description: "佐糖（picwish.cn）AI 设计师命令行工具",
+    commands: [...Object.entries(COMMAND_CATALOG).map(([name, c]) => ({ name, ...c })), ...tools],
+    aliases: COMMAND_ALIASES,
+    globalFlags: {
+      json: "机器可读输出（出错也输出 {error:{code,message}}）",
+      out: "输出目录（默认 out/，可用 PWISH_OUT 覆盖）",
+      force: "跳过额度预检",
+      quiet: "只输出结果行",
+      dryRun: "只预估消耗，不上传不建任务",
+    },
+    exitCodes: EXIT_CODES,
+    env: [
+      "PWISH_TOKEN",
+      "PWISH_API_BASE",
+      "PWISH_OUT",
+      "PWISH_CONFIG_DIR",
+      "PWISH_PASSPORT_BASE",
+      "PWISH_DEBUG",
+      "PWISH_QUIET",
+      "PWISH_NO_AUTO_UPGRADE",
+      "PWISH_ALLOW_LOCAL_UPGRADE",
+    ],
+  };
+}
+
 export function help({ stream = "stdout" } = {}) {
   // 未知命令时 help 走 stderr：stdout 要保持可管道化（--json 时更是只能有一份 JSON）
   const write = stream === "stderr" ? log : say;
@@ -1972,10 +2058,21 @@ export async function main(argv) {
   setJsonMode(args.flags.json);
   const cmd = args._[0] || "help";
   if (args.flags.version || args.flags.v || cmd === "--version" || cmd === "-v") {
+    // --json 时给对象，别让脚本为了拿版本号去切字符串
+    if (args.flags.json) {
+      json({ name: "pwish", version: require("../package.json").version });
+      return 0;
+    }
     say(`pwish ${require("../package.json").version}`);
     return 0;
   }
-  if (args.flags.help || args.flags.h || cmd === "help" || cmd === "--help" || cmd === "-h") return help();
+  if (args.flags.help || args.flags.h || cmd === "help" || cmd === "--help" || cmd === "-h") {
+    if (args.flags.json) {
+      json(helpPayload());
+      return 0;
+    }
+    return help();
+  }
 
   switch (cmd) {
     case "login":
