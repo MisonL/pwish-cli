@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { DETAIL_SCENES } from "../src/detail.js";
+import { SUITE_SITES } from "../src/models.js";
 
 /**
  * skill 文档与实现的漂移检查。
@@ -148,3 +150,92 @@ test("SKILL.md 明确标出「无成功样本」的能力，不让人误以为�
   assert.match(section, /无成功样本/);
   assert.match(section, /以这次运行结果为准/, "要告诉 agent 实测优先于文档");
 });
+
+test("SKILL.md 与 README 的 --ratio 取值都不漏 970:600", () => {
+  // 这个比例是站点特有的，最容易在「只修一处」时被落下（4K 就是这么漏的）
+  const ratios = arrayLiteral(models, "RATIOS");
+  const skillRow = skill.split("\n").find((l) => l.includes("`-r/--ratio`"));
+  assert.ok(skillRow, "SKILL 应有 --ratio 一行");
+  for (const r of ratios) {
+    assert.ok(skillRow.includes(`\`${r}\``), `SKILL 的 --ratio 缺少 ${r}`);
+  }
+  const readmeRow = fs
+    .readFileSync(path.join(ROOT, "README.md"), "utf8")
+    .split("\n")
+    .find((l) => l.includes("比例："));
+  assert.ok(readmeRow, "README 应有比例说明");
+  for (const r of ratios) {
+    assert.ok(readmeRow.includes(r), `README 的比例缺少 ${r}`);
+  }
+});
+
+test("SKILL 的套图站点列表与服务端支持的一致（15 个）", () => {
+  const sites = Object.keys(SUITE_SITES);
+  const row = skill.split("\n").find((l) => l.includes("`--site`"));
+  assert.ok(row, "SKILL 应有 --site 一行");
+  for (const site of sites) {
+    assert.ok(new RegExp(`\`${site}\``).test(row), `--site 缺少 ${site}`);
+  }
+});
+
+test("SKILL 的详情图场景列表与 DETAIL_SCENES 一致", () => {
+  const row = skill.split("\n").find((l) => l.includes("`--scenes`") && l.includes("poster"));
+  assert.ok(row, "SKILL 应有详情图 --scenes 一行");
+  for (const scene of Object.keys(DETAIL_SCENES)) {
+    assert.ok(new RegExp(`\`${scene}\``).test(row), `详情图场景缺少 ${scene}`);
+  }
+});
+
+test("文档里引用的每个 --flag 解析器都认（写错选项会直接退出 2）", () => {
+  // SKILL 曾教用户传 --alpha，但解析层没有这个开关 → 照做就报「未知选项」退出 2。
+  const args = fs.readFileSync(path.join(ROOT, "src", "args.js"), "utf8");
+  const declared = new Set([...args.matchAll(/"([a-z][a-z0-9-]*)"/g)].map((m) => m[1]));
+
+  const docs = [
+    ["SKILL.md", skill],
+    ["README.md", fs.readFileSync(path.join(ROOT, "README.md"), "utf8")],
+  ];
+  const bad = [];
+  for (const [file, text] of docs) {
+    for (const line of text.split("\n")) {
+      // 排除两类正常出现：`node --test` 是命令参数；「没有 --x 开关」是在说明它不存在
+      if (/node --test/.test(line)) continue;
+      if (/没有|不存在|不支持|未提供/.test(line)) continue;
+      for (const m of line.matchAll(/(?<![\w-])--([a-z][a-z0-9-]*)/g)) {
+        const flag = m[1];
+        if (!declared.has(flag)) bad.push(`${file}: --${flag} ← ${line.trim().slice(0, 70)}`);
+      }
+    }
+  }
+  assert.deepEqual(bad, [], `文档里出现了解析器不认的选项：\n${bad.join("\n")}`);
+});
+
+test("决策表里的每条命令都能被解析（照抄不能失败）", () => {
+  // 上一版写了 `bg --prompt "..."`，漏了必填的图片参数，照抄直接退出 2。
+  // 这里只做静态检查：命令首词是已注册命令，且带参数占位的不算错。
+  const start = skill.indexOf("## 0.5 先选对工具");
+  assert.ok(start > 0);
+  const section = skill.slice(start, skill.indexOf("**容易选错的三个地方**", start));
+  const rows = section.split("\n").filter((l) => l.startsWith("| ") && l.includes("`"));
+  assert.ok(rows.length >= 8, `决策表行数过少（${rows.length}）`);
+
+  const commands = registeredCommandNames();
+  const bad = [];
+  for (const row of rows) {
+    const cell = row.split("|")[2] || "";
+    for (const m of cell.matchAll(/`([a-z][a-z0-9-]*)(\s[^`]*)?`/g)) {
+      const name = m[1];
+      if (!commands.has(name)) bad.push(`未知命令 ${name} ← ${row.slice(0, 60)}`);
+    }
+  }
+  assert.deepEqual(bad, [], bad.join("\n"));
+});
+
+/** main() 的 switch 里注册的命令名（含别名）。 */
+function registeredCommandNames() {
+  const start = cli.indexOf("export async function main(");
+  const body = cli.slice(start);
+  const switchAt = body.indexOf("switch (cmd)");
+  const block = body.slice(switchAt, body.indexOf("default:", switchAt));
+  return new Set([...block.matchAll(/case "([a-z0-9-]+)":/g)].map((m) => m[1]));
+}
