@@ -370,6 +370,24 @@ export async function resolveTask(client, id) {
   } catch (err) {
     rethrowFatal(err); // 不是套图/详情图任务 id
   }
+  // 工具任务（抠图/放大/换背景…）不在对话消息表里，
+  // 必须用各自的轮询接口反查；否则 `pwish task <id>` 会把刚跑完的任务报成「已过期」
+  const seen = new Set();
+  for (const [tool, endpoint] of Object.entries(TOOL_TASK_ENDPOINTS)) {
+    if (seen.has(endpoint)) continue; // 多个工具共用一个接口，只查一次
+    seen.add(endpoint);
+    try {
+      const res = await client.request(`${endpoint}/${id}`, { timeout: 20_000 });
+      const item = res.data;
+      // 服务端对未知 id 会回 state=15021 / error，别把占位对象当成真实任务
+      const state = Number(item?.state ?? item?.status ?? 0);
+      if (item && String(item.task_id || item.id || "") === String(id) && !(state < 0 || state === 15021)) {
+        return { kind: "tool", tool, item };
+      }
+    } catch (err) {
+      rethrowFatal(err); // 该接口不认这个 id，试下一个
+    }
+  }
   try {
     const conv = await getConversation(client, id);
     if (conv) return { kind: "conversation", item: conv };
@@ -378,6 +396,32 @@ export async function resolveTask(client, id) {
   }
   return null;
 }
+
+
+/**
+ * 各工具的轮询接口。
+ *
+ * `pwish task <id>` 必须能查到**工具刚建的任务**：这些任务不在对话消息表里，
+ * `/image-messages` 会直接回「task request exceed time」，但各自的轮询接口知道。
+ * 实测：刚跑完的抠图任务用 `/image-messages/batch` 查会报过期，
+ * 用 `/segmentation/<id>` 能正常拿到 state=1 与结果 URL。
+ */
+export const TOOL_TASK_ENDPOINTS = {
+  cutout: "tasks/login/segmentation",
+  upscale: "tasks/login/scale",
+  restore: "tasks/login/scale-pro",
+  dewatermark: "tasks/login/auto-watermark-image",
+  wrinkle: "tasks/login/external/remove-wrinkle",
+  colorize: "tasks/login/colorization",
+  erase: "tasks/login/object-refine",
+  expand: "tasks/login/self-image-expand",
+  translate: "tasks/login/external/image-translate",
+  whitebg: "tasks/login/external/gem-image-edit",
+  mannequin: "tasks/login/external/gem-image-edit",
+  flatlay: "tasks/login/external/gem-image-edit",
+  bg: "tasks/login/background",
+  convert: "tasks/image-conversion",
+};
 
 /** 从任意一种任务结果里取出图片 URL（套图/详情图按场景平铺）。 */
 export function taskImageUrls(resolved) {
@@ -394,6 +438,12 @@ export function taskImageUrls(resolved) {
       if (urls.length) return urls;
     }
     return imagesOf(item).map((i) => i.url);
+  }
+  if (kind === "tool") {
+    // 工具任务的轮询接口直接给 `image`（或 image_1/image_2…），没有 answer 数组
+    const direct = [item.image, item.image_url, item.result, item.url, ...(item.images || [])].filter(Boolean);
+    const fromAnswer = imagesOf(item).map((i) => i.url);
+    return [...new Set([...fromAnswer, ...direct])];
   }
   return imagesOf(item).map((i) => i.url);
 }
