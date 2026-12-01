@@ -232,8 +232,11 @@ pwish download <task_id|conversation_id> -o dir   # 重新下载（OSS URL 会�
 pwish queue                       # 服务端队列状态
 ```
 
-`pwish history --json` 输出 `{items, truncated, total}`——**用 `truncated` 判断是否还有更早的会话**，
-不要拿 `items.length` 当总数。
+`pwish history --json` 输出 `{items, truncated, total, returned}`：
+
+- `total` 是**站点会话总数**（服务端没给就是 `null`）；`returned` 是本次返回条数——两者不是一回事
+- **用 `truncated` 判断是否还有更早的会话**，不要拿 `returned` 当总数
+- 翻页中途失败时退出码 7，`items` 里仍是已取到的条目，`error.page` 指出断在第几页
 
 ### 额度语义速查
 
@@ -255,7 +258,7 @@ pwish queue                       # 服务端队列状态
 | `INVALID_WORDS` / `IMAGE_POLICY_VIOLATION` | 提示词/图片违规。**改写提示词**（去掉品牌名、真人明星、敏感词），不要原样重试 |
 | `SENSITIVE_IMAGE` | 参考图被判敏感，换一张图 |
 | `UNAUTHORIZED` / 退出码 3 | 登录态过期 → 重新 `pwish login` |
-| 退出码 7 | 部分成功：有任务失败或下载失败。**看输出里的 URL**（额度已消耗，别重复生成）；`--json` 读 `downloadsFailed` |
+| 退出码 7 | 部分成功：有任务失败或下载失败。**看输出里的 URL**（额度已消耗，别重复生成）；`--json` 读 `downloadsFailed`。`history --all` 翻页中途失败也是 7，已取到的条目在 `items` 里，`error.page` 指出断在哪页 |
 | 等待超时（退出码 1） | 任务还在排队：用 `pwish task <id>` 或 `pwish queue` 看，别重复提交 |
 | `gen -n N` 中途建任务失败 | 前面已建的任务**不会丢**：CLI 会继续等它们并下载，`--json` 的 `taskIds` 给出全部 id（额度已扣，别重跑） |
 | `task` / `download` 报「未找到」 | 任务详情超过 1 小时就没了。先 `pwish history` 找会话，再 `pwish show <会话id>` 或 `pwish download <会话id>` |

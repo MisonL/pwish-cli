@@ -82,7 +82,8 @@ async function oauthLogin(args) {
     throw new UserError(`无法启动本机授权服务：${err.message}`, "AUTH_SERVER_FAILED");
   }
   log(`${cyan}已启动本机授权服务${reset} http://127.0.0.1:${auth.port}`);
-  log(`${dim}一次性授权码（OAuth 形态）· 仅监听 127.0.0.1 · 等待上限 ${Math.round(timeoutMs / 60000)} 分钟${reset}`);
+  const waitText = timeoutMs >= 60_000 ? `${Math.round(timeoutMs / 60000)} 分钟` : `${Math.round(timeoutMs / 1000)} 秒`;
+  log(`${dim}一次性授权码（OAuth 形态）· 仅监听 127.0.0.1 · 等待上限 ${waitText}${reset}`);
   log("");
 
   const opened = args.flags["no-open"] ? false : await openBrowser(auth.authorizeUrl);
@@ -98,6 +99,13 @@ async function oauthLogin(args) {
     return await persistToken(token, { json: args.flags.json });
   } catch (err) {
     await auth.close();
+    // 超时是「等待失败」不是「用错参数」：按文档给 1，其余保持 2
+    const timedOut = err?.code === "OAUTH_TIMEOUT" || /超时/.test(String(err?.message || ""));
+    if (timedOut) {
+      const e = new Error(`登录超时，未完成授权。重新执行 pwish login 即可`);
+      e.code = "OAUTH_TIMEOUT";
+      throw e;
+    }
     throw new UserError(`登录未完成：${err.message}`, "OAUTH_FAILED");
   }
 }
@@ -1702,10 +1710,23 @@ async function cmdHistory(args) {
   let items = [];
   let truncated = false;
   let serverTotal = null; // 服务端给的总数，没有就是 null（不编造）
+  let pageError = null; // 翻页中途失败：已取到的数据要保住，不能整批丢弃
   if (args.flags.all) {
     // --all：翻页拉全量（最多 20 页，避免无限循环）
     for (let page = 1; page <= 20; page += 1) {
-      const data = await listConversations(client, { page, perPage });
+      let data;
+      try {
+        data = await listConversations(client, { page, perPage });
+      } catch (err) {
+        // 登录失效/网络不通不是「翻页失败」，原样抛出（否则用户会以为只是历史上限）
+        // 登录失效要看 HTTP 状态：网关回 401 时 code 可能是 BAD_RESPONSE 之类
+        if (err?.code === "UNAUTHORIZED" || err?.code === "NO_TOKEN" || err?.status === 401 || err?.status === 403) {
+          throw err;
+        }
+        pageError = { page, code: err?.code || "ERROR", message: String(err?.message || err) };
+        truncated = true;
+        break;
+      }
       const batch = data?.items || [];
       items = items.concat(batch);
       if (typeof data?.total === "number") serverTotal = data.total;
@@ -1725,21 +1746,31 @@ async function cmdHistory(args) {
     items = data?.items || [];
     if (typeof data?.total === "number") serverTotal = data.total;
   }
+  // 第 N 页失败但有部分结果 = 部分成功（7）；一条都没取到才按失败（1）报
+  const exitCode = pageError ? (items.length ? 7 : 1) : 0;
   if (args.flags.json) {
     // total 是「站点会话总数」，不是本次返回条数；拿不到就 null，别用 items.length 冒充
-    json({ items, truncated, total: serverTotal, returned: items.length });
-    return 0;
+    json({ items, truncated, total: serverTotal, returned: items.length, ...(pageError ? { error: pageError } : {}) });
+    return exitCode;
+  }
+  if (!items.length && pageError) {
+    throw new ApiError(`拉取历史会话失败（第 ${pageError.page} 页）：${pageError.message}`, {
+      code: pageError.code,
+    });
   }
   if (!items.length) return say("暂无历史会话"), 0;
   for (const it of items) {
     const when = it.created_at ? new Date(it.created_at * 1000).toLocaleString("zh-CN") : "";
     say(`${it.conversation_id}  ${dim}${when}  ${it.title || "(无标题)"}`);
   }
-  if (truncated) {
+  if (pageError) {
+    say(`${yellow}! 第 ${pageError.page} 页拉取失败（${pageError.message}），上面的 ${items.length} 条已保留${reset}`);
+    say(`${dim}  稍后可用 --page ${pageError.page} 从该页继续${reset}`);
+  } else if (truncated) {
     say(`${yellow}! 已到翻页上限（20 页 × ${perPage} 条），更早的会话没有列出${reset}`);
     say(`${dim}  可用 --page N 继续往前翻，或减小 --limit 换取更多页${reset}`);
   }
-  return 0;
+  return exitCode;
 }
 
 async function cmdShow(args) {

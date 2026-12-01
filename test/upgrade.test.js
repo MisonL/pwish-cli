@@ -179,6 +179,18 @@ test("Windows 上 npm 用 npm.cmd（否则 spawn 会 ENOENT）", async () => {
   assert.equal(npmCommand("linux"), "npm");
 });
 
+test("Windows 安装命令走 cmd.exe 独立实参，不拼命令串", async () => {
+  const { installCommand } = await import("../src/upgrade.js");
+  const win = installCommand("win32", "1.2.3");
+  assert.match(win.cmd, /cmd(\.exe)?$|ComSpec/i);
+  assert.deepEqual(win.args, ["/d", "/s", "/c", "npm.cmd", "install", "-g", "pwish-cli@1.2.3"]);
+  assert.ok(!win.args.join(" ").includes("&&"), "参数里不该出现 shell 连接符");
+
+  const posix = installCommand("darwin", "1.2.3");
+  assert.equal(posix.cmd, "npm");
+  assert.deepEqual(posix.args, ["install", "-g", "pwish-cli@1.2.3"]);
+});
+
 test("默认缓存路径用 os.homedir()，不依赖 HOME 环境变量（Windows 只有 USERPROFILE）", async () => {
   const { defaultCacheFile } = await import("../src/upgrade.js");
   const os = await import("node:os");

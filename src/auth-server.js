@@ -35,15 +35,38 @@ export function isValidToken(token) {
   return typeof token === "string" && TOKEN_PATTERN.test(token.trim());
 }
 
-export function openBrowser(url) {
+/**
+ * 打开浏览器。**必须限时**：headless 机器上 `xdg-open` 可能退化成终端浏览器并一直挂住，
+ * 而它是在「等待扫码」之前被 await 的——以前 `--timeout 1` 实测要 9s 才退出。
+ * 打不开不算错误：打印链接让用户手动打开即可。
+ */
+export function openBrowser(url, { timeoutMs = 3000 } = {}) {
   const platform = process.platform;
+  // Windows 的 `start` 是 cmd 内置命令；url 走参数位而不是拼命令串
   const [cmd, args] =
     platform === "darwin"
       ? ["open", [url]]
       : platform === "win32"
-        ? ["cmd", ["/c", "start", "", url.replace(/&/g, "^&")]]
+        ? ["cmd", ["/c", "start", "", url]]
         : ["xdg-open", [url]];
-  return new Promise((resolve) => execFile(cmd, args, (err) => resolve(!err)));
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const child = execFile(cmd, args, { timeout: timeoutMs }, (err) => {
+      if (err) child?.kill?.();
+      finish(!err);
+    });
+    const timer = setTimeout(() => {
+      child?.kill?.();
+      finish(false);
+    }, timeoutMs);
+    child?.once("error", () => finish(false));
+  });
 }
 
 function escapeHtml(str) {
@@ -349,7 +372,11 @@ export function startAuthServer({
     }
   });
 
-  const timer = setTimeout(() => settle(rejectToken, new Error("登录超时，未完成授权")), timeoutMs);
+  const timer = setTimeout(() => {
+    const err = new Error("登录超时，未完成授权");
+    err.code = "OAUTH_TIMEOUT"; // 供上层映射退出码，不靠匹配中文字符串
+    settle(rejectToken, err);
+  }, timeoutMs);
 
   const shutdown = () =>
     new Promise((resolve) => {

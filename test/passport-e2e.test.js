@@ -119,3 +119,24 @@ test("describeStatus 覆盖常见状态码", () => {
   assert.match(describeStatus(10001), /./);
   assert.match(describeStatus(-1, "兜底文案"), /兜底文案/);
 });
+
+test("登录超时按文档给退出码 1（不是参数错误 2）", async () => {
+  const { spawn } = await import("node:child_process");
+  const path = await import("node:path");
+  const bin = path.join(import.meta.dirname, "..", "bin", "pwish.js");
+  const started = Date.now();
+  const res = await new Promise((resolve) => {
+    const child = spawn(process.execPath, [bin, "login", "--no-open", "--timeout", "1"], {
+      env: { ...process.env, PWISH_CONFIG_DIR: "/tmp/pwish-login-timeout", PWISH_NO_AUTO_UPGRADE: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (out += d));
+    child.on("close", (code) => resolve({ code, out }));
+  });
+  assert.equal(res.code, 1, `等待超时应为 1，实际 ${res.code}\n${res.out}`);
+  assert.match(res.out, /超时/);
+  // 超时设 1 秒，整条命令不该跑出十几秒（openBrowser 以前不受控，实测要 9s）
+  assert.ok(Date.now() - started < 15_000, `超时 1 秒的命令跑了 ${Date.now() - started}ms`);
+});

@@ -54,6 +54,23 @@ export function shouldAutoUpgrade(env = process.env, { installedGlobally = isGlo
   return installedGlobally;
 }
 
+/**
+ * 拼出「后台安装」要执行的命令与参数。
+ *
+ * Windows 上 npm 是 `npm.cmd`（批处理脚本），Node 20+ 直接 spawn 会 EINVAL/ENOENT；
+ * 以前用 `shell: true` 解决，但 shell + 参数数组在 Node 24 会打 DEP0190 弃用警告，
+ * 而且参数会被拼进命令串（注入面）。这里显式走 cmd.exe：参数各自作为独立实参，
+ * `cmd /c` 只负责执行，不做字符串拼接；版本号在上游已用 semver 正则钉死。
+ */
+export function installCommand(platform = process.platform, version = "0.0.0") {
+  const spec = `pwish-cli@${version}`;
+  if (platform === "win32") {
+    // /d 跳过 AutoRun，/s 保留引号原样，/c 后只跟一条命令
+    return { cmd: process.env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", "npm.cmd", "install", "-g", spec] };
+  }
+  return { cmd: "npm", args: ["install", "-g", spec] };
+}
+
 /** Windows 上 npm 是 `npm.cmd`，直接 spawn("npm") 会 ENOENT。 */
 export function npmCommand(platform = process.platform) {
   return platform === "win32" ? "npm.cmd" : "npm";
@@ -124,14 +141,14 @@ function installDetached(version) {
       if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(String(version))) {
         return done(false); // registry 返回的不是版本号：不拼进命令行
       }
-      // 带 shell 时参数会被拼进命令串，版本号必须已被上面的正则钉死
-      const child = spawn(npmCommand(), ["install", "-g", `pwish-cli@${version}`], {
+      // 不再用 shell:true 拼命令：参数作为独立实参传给 cmd.exe，版本号已过 semver 校验
+      const { cmd, args } = installCommand(process.platform, version);
+      const child = spawn(cmd, args, {
         detached: true,
         stdio: "ignore",
         // 不要把 PWISH_TOKEN 之类的凭据交给「从网络拉包并执行安装脚本」的子进程
         env: childEnv(),
         windowsHide: true, // Windows 上不要弹出黑色控制台窗口
-        shell: process.platform === "win32", // npm 是 npm.cmd，Node 直接 spawn .cmd 会 EINVAL
       });
       child.once("spawn", () => done(true));
       child.once("error", () => done(false));

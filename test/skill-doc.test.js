@@ -102,3 +102,13 @@ test("SKILL.md 提到的每条命令都在 CLI 里注册", () => {
   const unknown = [...cmds].filter((c) => !known.has(c) && !ignore.has(c));
   assert.deepEqual(unknown, [], `skill 里出现未注册的命令：${unknown.join(", ")}`);
 });
+
+test("README 与 SKILL.md 的 --size 取值都与源码一致（同一问题修两处）", () => {
+  const sizes = arrayLiteral(cli, "GEN_SIZES");
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  const row = readme.split("\n").find((l) => l.includes("清晰度："));
+  assert.ok(row, "README 应有清晰度说明");
+  for (const size of sizes) {
+    assert.ok(row.includes(size), `README 的清晰度缺少 ${size}（源码：${sizes.join(", ")}）`);
+  }
+});
