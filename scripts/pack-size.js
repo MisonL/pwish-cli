@@ -26,13 +26,22 @@ if (res.status !== 0) {
 }
 const out = `${res.stdout || ""}\n${res.stderr || ""}`;
 
-/** 结构化结果优先；拿不到再退回解析文案（兼容老 npm）。 */
+/**
+ * 结构化结果优先；拿不到再退回解析文案（兼容老 npm）。
+ *
+ * npm 12 输出对象 `{"pkg": {...}}`，npm 10 输出数组 `[{...}]` ——
+ * 从「第一个 `{`」开始切在数组形态下会切出残缺 JSON，CI（npm 10）就是这么挂的。
+ * 所以开括号 `[` 与 `{` 都试，取最早出现的那个。
+ */
 function sizeKb() {
-  const start = (res.stdout || "").indexOf("{");
-  if (start >= 0) {
+  const raw = res.stdout || "";
+  const starts = [raw.indexOf("["), raw.indexOf("{")].filter((i) => i >= 0);
+  if (starts.length) {
+    const from = raw.slice(Math.min(...starts));
     try {
-      const parsed = JSON.parse(res.stdout.slice(start));
-      const entry = Object.values(parsed).find((v) => v && typeof v.size === "number");
+      const parsed = JSON.parse(from);
+      const list = Array.isArray(parsed) ? parsed : Object.values(parsed);
+      const entry = list.find((v) => v && typeof v.size === "number");
       if (entry) return Math.round(entry.size / 1024);
     } catch {
       /* 落到下面 */
