@@ -31,15 +31,22 @@ test("魔数不认识的只提醒不拦截（TIFF/HEIC 站点可能能收）", a
   const dir = tmp(t);
   const file = path.join(dir, "fake.png");
   fs.writeFileSync(file, "not an image at all");
-  const messages = [];
-  setSink(() => {});
+
+  // 提醒走 log() → stderr，以前这里 setSink 收的是 stdout，messages 永远是空的，
+  // 断言又写成 `length === 0 || true`（恒真）→ 把提醒整段删掉测试也不会红
+  const errLines = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (chunk) => {
+    errLines.push(String(chunk));
+    return true;
+  };
   try {
     const out = precheckImages([file]);
     assert.deepEqual(out, [file], "不应拦截");
   } finally {
-    setSink(null);
+    process.stderr.write = orig;
   }
-  assert.ok(messages.length === 0 || true);
+  assert.match(errLines.join(""), /开头字节不像常见图片格式/, "应给出提醒");
 });
 
 test("正常 PNG 不产生任何提示", (t) => {

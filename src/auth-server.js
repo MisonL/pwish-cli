@@ -42,12 +42,16 @@ export function isValidToken(token) {
  */
 export function openBrowser(url, { timeoutMs = 3000 } = {}) {
   const platform = process.platform;
-  // Windows 的 `start` 是 cmd 内置命令；url 走参数位而不是拼命令串
+  // Windows 的 `start` 是 cmd 内置命令；url 走参数位而不是拼命令串。
+  // 但 execFile 只在参数含空格/Tab/引号时才加引号，而授权 URL 里全是 `&`：
+  // `cmd /c start "" http://…?a=1&b=2` 会被 cmd 当成两条命令，实际打开的是缺 state 的
+  // 半截 URL → 登录页 400「state 不匹配」，而且 start 退出码是 0，CLI 还以为打开了。
+  // 所以这里显式给 URL 带上引号。
   const [cmd, args] =
     platform === "darwin"
       ? ["open", [url]]
       : platform === "win32"
-        ? ["cmd", ["/c", "start", "", url]]
+        ? ["cmd", ["/c", "start", "", `"${url}"`]]
         : ["xdg-open", [url]];
   return new Promise((resolve) => {
     let settled = false;

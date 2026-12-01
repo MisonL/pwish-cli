@@ -5,6 +5,80 @@
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-01
+
+多 agent 全维度评审（8 个维度 + 3 个 codex worker）后的修复。每条都附了回归测试。
+
+### Fixed — 会造成额度损失 / 误导的
+
+- **失效 token 被报成「账号正常、还有额度」**：额度接口 `vips/all-free-counts` 对无效 token
+  也回 200，而 `whoami` / `quota` / `--dry-run` 只看这个接口。于是格式合法但已失效的 token
+  显示「免费账号 · 抠图 10 次」，真干活时每条命令都 401——而 SKILL 恰恰把 `whoami` 写成
+  agent 的登录态健康检查。现在这三个入口先 `verifyToken`，无效直接退出 3
+- **非交互环境 `pwish login` 干等 10 分钟**：CI/agent 里 stdin+stdout 都不是 TTY 时，
+  起登录页没人能扫码，只能等到超时。现在立即退出 2 并给出 `--token` / stdin 两种做法
+- **超时/全部失败时丢掉 task id**：建单即扣额度，但失败消息里没有 id，`--quiet` 下连
+  进度行里的 8 位前缀都没有，用户只能重跑（二次扣费）。现在失败消息带完整 id 列表，
+  `--json` 的 `error.taskIds` 也带
+- **网关 5xx / 限流 429 被当成「任务不存在」**：`pwish task` / `download` 探测时把 429/5xx
+  吞成 null，报「任务可能已过期」，引导用户重跑。现在这类错误原样抛出
+- **轮询只认 4 个失败码**：`api.js` 的错误码表有 9 个失败态（敏感图、违禁词、额度用尽、
+  免费预览用完…），轮询层只映射了 4 个，其余既不判失败也不判完成 → 空转到 300–900s，
+  最后把「提示词违规」说成「任务可能仍在排队」。现在任意 `state<0` 与全部已知失败码都判失败
+- **`state=1` 立刻判完成**：服务端存在「state 先翻 1、结果稍后落库」的时序，早退会让上层
+  报「未返回图片」，额度已扣却拿不到图。现在必须有结果才算完成（进度 100 的无结果态交由
+  上层报 NO_RESULT，不会拖到超时）
+- **数字型失败码不归一化**：`{state:15546, code:15546}` 会被记成 `"15546"`，而批量熔断只认
+  `CREDIT_NOT_ENOUGH` → 额度用尽后继续上传、继续建任务。现在统一映射成稳定错误码
+- **上传授权失败会把 STS 凭据打进错误信息**：`access_key_secret` / `security_token` 会出现在
+  stderr、CI 日志、`--json` 输出里。现在只给字段名，不打响应体
+- **换背景下载抠图结果没做逐跳校验**：默认 `redirect: follow` 会跟着 OSS 的
+  `x-oss-redirect-location` 跳到任意主机（含 127.0.0.1 / 元数据服务），白名单只覆盖首跳。
+  现在和 `downloadImage` 一样 `redirect: manual` + 每跳重新校验
+- **`--json` + 参数错误时 stdout 是空的**：`parseArgs` 在 `setJsonMode()` 之前就抛，
+  文档却承诺「出错也输出 JSON」。现在解析失败时按 argv 兜底识别（`--` 之后与
+  `--json=false` 不算）
+- **`--no-download` 在 `download` 上被完全忽略**：照样落盘。现在只打印 URL
+- **`gen --json` 的多图任务 `images[].file` 全指向第一张**：`find()` 取首个匹配，
+  两张图指向同一个文件。现在按顺序一一对应
+- **`summarizeQuota(null)` 抛 TypeError**：`{status:200, data:null}` 会让 `whoami` / `quota`
+  直接崩。现在对 null 与其他非对象都安全
+- **`history --all` 遇到「有 total 却回空页」时静默丢数据**：报「暂无历史会话」且
+  `truncated:false`。现在标记截断、退出 7，并说明「站点有 N 个会话但本页没取到」
+
+### Fixed — 跨平台
+
+- **Windows 上 `pwish login` 必定失败**：`cmd /c start "" <url>` 里的 `&` 被 cmd 当成命令
+  分隔符，浏览器实际打开的是缺 `state` 的半截 URL → 400，而 `start` 退出码是 0，
+  CLI 还以为打开了。现在显式给 URL 加引号
+- **Windows 上自动升级永不触发**：`isGlobalInstall` 拿 `file://` URL 直接和路径前缀比
+  （永远不匹配），AppData 正则又要求 `Roaming` 与 `npm` 之间没有分隔符。现在先转成
+  真实路径再比，并补 pnpm / AppData 用例
+- **`engines` 守卫只看 minor**：`>=8.11` 放行、合法的 `>=22.0` 反而被拒。现在按 major/minor 比
+- **`pack:size` 解析 npm 英文文案**：用户 npmrc 里设了 `loglevel=warn` 就解析失败、门禁失效。
+  现在用 `npm pack --dry-run --json` 拿结构化尺寸
+
+### Fixed — 测试自身的假绿
+
+- **`--quiet` 的唯一用例恒真**：断言在 stdout 上找一个只存在于 stderr 的字符串。
+  现在抓 stderr 断言；变异测试确认删掉 quiet 早退会变红
+- **「魔数提醒」用例恒真**：`assert.ok(messages.length === 0 || true)`，且 messages 永远是空数组。
+  现在断言提醒真的出现
+- **额度预检没有集成测试**：把预检改成永不拦截，47 个 E2E 仍然全绿（后果是「免费次数为 0
+  仍建单 → 服务端拒绝但额度已扣」）。现在断言被拦下后**一个建任务请求都不发**
+
+### Docs
+
+- CHANGELOG 0.4.0 的「`detail` 已实测（一次任务产出 3 张）」是**不实**陈述，已就地加作废标注
+- SKILL §3 把 `suite` 从「最常用」降级为「结构已实现、尚无成功样本」，删掉「比逐张 gen 便宜
+  且一致」这种无依据的比较
+- README 包体积 125 kB → 139 kB（实际值）；`convert` 那行不可照抄的 `--format jpg|png|…`
+  改为可执行写法；`-n` 上限 10 写进 SKILL；`help` 补上 `--timeout` / `--no-download`
+
+### Tests
+
+- 310 → **322**
+
 ## [0.28.0] - 2026-12-01
 
 ### Added
@@ -1361,7 +1435,9 @@ README / SKILL 已按这个结论改写，不再写「找不到服务端接口�
 
 ### Added
 
-- **`pwish detail` 电商详情图**：商品图 + 卖点 → 详情页模块图，已对线上接口实测（一次任务产出 3 张）
+- **`pwish detail` 电商详情图**：商品图 + 卖点 → 详情页模块图（请求结构已对线上接口确认）
+  - ⚠️ **自我修正**：此处原写「已实测（一次任务产出 3 张）」，是**不实陈述**。
+    后续多次复测均未取得成功样本（免费账号必失败），以 README / SKILL 的「无成功样本」为准。
   - 场景：`poster` 海报、`highlights` 亮点合集、`feature` 卖点、`detail` 细节、
     `lifestyle` 场景生活、`scenes` 多场景、`dimensions` 尺寸标注
   - 两段式流程：先用 `tasks/login/suite/prompt`（`from=detail-custom-prompt`）按场景写带排版描述的提示词，

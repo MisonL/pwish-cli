@@ -238,18 +238,29 @@ export function restorePhoto(client, { file, type = 0, timeoutMs = 300_000, onPr
  * 一次返回多张候选图（image_1…image_4）。
  */
 export async function changeBackground(client, { file, prompt = "", timeoutMs = 600_000, onProgress } = {}) {
-  const cut = await removeBackground(client, { file, timeoutMs });
+  const cut = await removeBackground(client, { file, timeoutMs, onProgress });
   const cutUrl = resultUrls(cut.data)[0];
   if (!cutUrl) throw new Error("抠图未返回透明底图片，无法换背景");
 
   // 随机名：并发 4 时 pid+毫秒可能撞名，撞名会让上传 memo 复用另一张图的 resource_id
   const tmp = path.join(os.tmpdir(), `pwish-cut-${crypto.randomUUID()}.png`);
   try {
-    const res = await netFetch(assertSafeUrl(cutUrl), { signal: AbortSignal.timeout(120_000) });
+    // 必须 redirect:"manual" 并逐跳校验：默认 follow 会跟着 OSS 的
+    // x-oss-redirect-location 跳到任意主机（含 127.0.0.1 / 元数据服务），
+    // 白名单只覆盖首跳。tasks.js 的 downloadImage 已经这么做了，这里补齐。
+    let target = assertSafeUrl(cutUrl);
+    let res = await netFetch(target, { signal: AbortSignal.timeout(120_000), redirect: "manual" });
+    for (let hop = 0; hop < 5 && res.status >= 300 && res.status < 400; hop += 1) {
+      const location = res.headers.get("location");
+      if (!location) break;
+      target = assertSafeUrl(new URL(location, target).toString());
+      res = await netFetch(target, { signal: AbortSignal.timeout(120_000), redirect: "manual" });
+    }
     if (!res.ok) throw new Error(`下载抠图结果失败 HTTP ${res.status}`);
     const cutBuf = Buffer.from(await res.arrayBuffer());
     assertImageBytes(cutBuf, cutUrl); // 抠图结果也可能是错误体
-    fs.writeFileSync(tmp, cutBuf);
+    // 中转图落在 /tmp，默认 0644 会被同机其他用户读到；用 0600
+    fs.writeFileSync(tmp, cutBuf, { mode: 0o600 });
     const { resourceId } = await uploadFile(client, tmp, PREFIX.general);
     const body = { source_resource_id: resourceId };
     if (prompt) body.prompt = prompt;

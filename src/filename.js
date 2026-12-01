@@ -59,8 +59,12 @@ export function safeName(part, fallback = "image") {
     .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, "-")
     .replace(/\.{2,}/g, ".")
     .replace(/-{2,}/g, "-")
-    .replace(/^[-.\s]+|[-.\s]+$/g, "")
-    .slice(0, 80);
+    .replace(/^[-.\s]+|[-.\s]+$/g, "");
 
-  return cleaned || fallback;
+  // 按 UTF-16 码元 slice 会把 emoji 切成半个代理对（落盘变 U+FFFD）。
+  // 先按码元截断，再检查末尾是否是孤立代理项，是就多退一位。
+  let out = cleaned.slice(0, 80);
+  const lastCode = out.charCodeAt(out.length - 1);
+  if (out.length && lastCode >= 0xd800 && lastCode <= 0xdbff) out = out.slice(0, -1);
+  return out || fallback;
 }

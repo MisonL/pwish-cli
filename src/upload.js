@@ -82,7 +82,12 @@ async function performUpload(client, abs, prefix) {
   });
   const data = auth.data;
   const key = data.objects?.[name];
-  if (!key) throw new Error(`上传授权未返回 object key：${JSON.stringify(data).slice(0, 200)}`);
+  // 这里绝不能把整个响应体打进错误信息：data 里带 credential（access_key_secret /
+  // security_token），一旦进 stderr/CI 日志/工单截图就是真实凭据外泄。只给字段名。
+  if (!key) {
+    const keys = data && typeof data === "object" ? Object.keys(data).join(", ") : typeof data;
+    throw new Error(`上传授权未返回 object key（响应字段：${keys || "无"}）`);
+  }
 
   // bucket 与 endpoint 分别校验：只对整个拼接串做后缀匹配时，
   // 含 `/`、`@` 等分隔符的异常字段能让「白名单后缀」落在路径里，实际请求打到别的主机。

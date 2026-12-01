@@ -107,6 +107,9 @@ function toolRemain(data, spec) {
 
 /** 把原始 all-free-counts 响应整理成 CLI 用的结构。 */
 export function summarizeQuota(data = {}) {
+  // 默认参数只兜 undefined，兜不住 null：`{status:200, data:null}` 会让整条 quota 崩
+  // （cmdQuota/cmdWhoami 没有 try/catch，直接 TypeError）
+  if (!data || typeof data !== "object") data = {};
   const vipDetail = data.vip_detail || {};
   const vipQuota = data.local_vip_quota || {};
   const models = {};

@@ -43,9 +43,10 @@ export async function pollTask(
       // 失败优先于完成：有的任务会同时回 state<0 与 progress=100
       if (isFailureState(state)) {
         const err = new Error(failureText(state, data));
-        // 保留服务端的业务码/错误码：批量模式靠它判断「额度用尽，别再建任务了」
-        if (data.code !== undefined) err.code = typeof data.code === "string" ? data.code : String(data.code);
-        else if (Number(state) === 15546) err.code = "CREDIT_NOT_ENOUGH";
+        // 服务端常把 code 给成数字（15546），归一化成稳定的字符串码：
+        // 否则 isQuotaExhausted 只认 "CREDIT_NOT_ENOUGH"，批量不会提前熔断
+        const rawCode = data.code !== undefined ? String(data.code) : String(state);
+        err.code = FAILURE_CODES[rawCode] || (typeof data.code === "string" ? data.code : rawCode);
         err.payload = data;
         throw err;
       }
@@ -91,16 +92,36 @@ async function batchTasks(client, taskIds) {
   return map;
 }
 
-/** 站点把这些正数状态码也当「终态失败」用，不能只认 state<0。 */
+/**
+ * 终态失败码。
+ *
+ * 以前只认 4 个，而 api.js 的错误码表里有 9 个失败码（敏感图、违禁词、额度用尽、
+ * 建单失败…）。漏掉的那些既不判失败也不判完成，会一直轮询到 300–900s 超时，
+ * 最后把「提示词违规」说成「任务可能仍在排队」——真实的失败原因被完全丢弃。
+ *
+ * 规则改成两条：`state < 0` 一律失败（api.js 里 -16/-30 都是负数码），
+ * 正数码用这张表补齐。
+ */
 const FAILURE_STATES = new Map([
   [-1, "任务失败（state=-1）"],
+  [-16, "提示词或图片触发了图片安全策略"],
+  [-30, "提示词包含违禁词"],
   [15021, "任务已过期（站点只保留 1 小时）"],
+  [15022, "参考图被判定为敏感图片"],
+  [15030, "今日免费额度已用完"],
   [15500, "任务不存在（可能已过期）"],
+  [15502, "参数不合法"],
   [15546, "算粒/额度不足"],
+  [15550, "任务创建失败（服务端排队或限流）"],
+  [15558, "免费预览次数已用完"],
 ]);
 
 export function isFailureState(state) {
-  return FAILURE_STATES.has(Number(state));
+  const n = Number(state);
+  if (!Number.isFinite(n)) return false;
+  // 任意负数都是失败码：api.js 里 -16 / -30 就是负数，没有「负数=进行中」的约定
+  if (n < 0) return true;
+  return FAILURE_STATES.has(n);
 }
 
 export function failureText(state, data = {}) {
@@ -108,12 +129,41 @@ export function failureText(state, data = {}) {
   return `${label}${data.error ? `：${data.error}` : ""}`;
 }
 
-/** 完成判据：state=1，或「进度 100 且已带结果」——两条轮询路径必须一致。 */
+/** 服务端失败码 → 稳定的 CLI 错误码（批量模式靠它判断「额度用尽，别再建任务了」）。 */
+const FAILURE_CODES = {
+  15546: "CREDIT_NOT_ENOUGH",
+  15030: "DAILY_LIMIT_EXCEEDED",
+  15022: "SENSITIVE_IMAGE",
+  "-16": "IMAGE_POLICY_VIOLATION",
+  "-30": "INVALID_WORDS",
+  15502: "INVALID_PARAM",
+  15550: "TASK_CREATION_FAIL",
+  15558: "FREE_PREVIEW_LIMIT_EXCEEDED",
+  15500: "TASK_NOT_FOUND",
+  15021: "TASK_EXPIRED",
+};
+
+/**
+ * 完成判据：**必须已经带结果**，否则等下一拍。
+ *
+ * 以前 `state===1` 直接 return true，与本文件上方的注释自相矛盾
+ * （注释说「只看 progress=100 会在结果 URL 落库前就返回」，而 state 分支更激进）。
+ * 服务端确实存在「state 先翻 1、结果稍后落库」的时序：实测拿到
+ * `{state:1, progress:0, answer:[]}` 立刻返回 → 上层报「未返回图片」，
+ * 额度已扣却拿不到图，用户重跑就是二次扣费。
+ *
+ * 但也不能无限等：`state===1` 且 `progress===100` 说明服务端认为已经结束，
+ * 此时仍无结果就交给上层报 NO_RESULT，不要拖到超时。
+ */
 export function isDoneState(state, data = {}) {
-  if (Number(state) === 1) return true;
   const hasAnswer = Array.isArray(data.answer) && data.answer.length > 0;
   const hasImages = Array.isArray(data.images) && data.images.length > 0;
-  return Number(data.progress) === 100 && (hasAnswer || hasImages);
+  // 工具类接口直接给 image / url，不带 answer 数组
+  const hasDirect = ["image", "image_url", "result", "url"].some((k) => typeof data[k] === "string" && data[k]);
+  const hasResult = hasAnswer || hasImages || hasDirect;
+  const done = Number(state) === 1;
+  if (!done) return Number(data.progress) === 100 && hasResult;
+  return hasResult || Number(data.progress) === 100;
 }
 
 /**
@@ -338,10 +388,14 @@ export async function downloadImage(url, outDir, basename, fallbackExt = ".png",
 export async function resolveTask(client, id) {
   // 登录态失效与网络故障不是「这个 id 不存在」，必须原样抛出：
   // 否则 `pwish task <id>` 会把「token 过期」报成「任务不存在，可能已过期」，把人带偏。
+  // 「查询本身失败」和「这个 id 不存在」必须分开：
+  // 网关 5xx / 限流 429 时若返回 null，上层会报「任务不存在/已过期」，
+  // 用户据此重跑 → 二次扣费。这类错误一律原样抛出。
   const rethrowFatal = (err) => {
     const code = err?.code;
     if (code === "UNAUTHORIZED" || code === "NETWORK_ERROR" || code === "TIMEOUT") throw err;
-    if (err?.status === 401 || err?.status === 403) throw err;
+    const status = Number(err?.status);
+    if (status === 401 || status === 403 || status === 429 || status >= 500) throw err;
   };
   try {
     const map = await batchTasks(client, [id]);
@@ -401,10 +455,11 @@ async function findToolTask(client, id, endpoints) {
         return null;
       })
       .catch((err) => {
-        // 登录失效/网络故障不能被当成「这个接口不认识」
+        // 登录失效 / 网络故障 / 限流 / 网关错误都不能被当成「这个接口不认识这个 id」
         const code = err?.code;
         if (code === "UNAUTHORIZED" || code === "NETWORK_ERROR" || code === "TIMEOUT") return { fatal: err };
-        if (err?.status === 401 || err?.status === 403) return { fatal: err };
+        const status = Number(err?.status);
+        if (status === 401 || status === 403 || status === 429 || status >= 500) return { fatal: err };
         return null;
       }),
   );

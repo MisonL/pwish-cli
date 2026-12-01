@@ -40,7 +40,7 @@ pwish suite -i ./mug.jpg --selling "白瓷马克杯 350ml" --scenes main,selling
 | **成本预估** | `--dry-run` 只报告计划与预计消耗，不上传、不建任务、不扣额度 |
 | **结果管理** | 任务查询、历史会话、队列状态、过期链接重下 |
 | **零依赖** | 只用 Node 内置模块，运行时依赖 0 个 |
-| **小体积** | npm 包约 125 kB（截图留在仓库不进包，CI 有体积上限守卫） |
+| **小体积** | npm 包约 143 kB（截图留在仓库不进包，CI 有体积上限守卫） |
 
 ## 安装
 
@@ -104,7 +104,7 @@ npm i -g pwish-cli@latest        # 手动升级
 ```bash
 npm run verify   # = check + format:check + test + pack:size（与 CI 四步一致）
 npm run check    # 自检：语法 / 未使用 import / 硬编码凭证 / 输出层规范
-npm test         # node --test，310 个用例
+npm test         # node --test，322 个用例
 npm run test:watch
 ```
 
@@ -249,8 +249,8 @@ CLI 只做两件事：把非 0 视为可用、把 0 视为不可用（不扣次�
 | 1 | 任务/接口失败、等待超时（含 `pwish login` 等扫码超时）、`task` 里任一 id 找不到；`batch` 批量**有项失败**也是 1 |
 | 2 | 参数或用法错误（未知命令、未知选项、缺必填参数、非法枚举值、0 字节/超 20MB 文件、额度预检拦截） |
 | 3 | 未登录 / 登录态失效（`PWISH_TOKEN` 无效） |
-| 4 | 功能预留未实现（`video` / `shadow` / `collage` / `batch suite`），调用会说明卡点与替代方案 |
-| 7 | 部分成功：有任务失败，**或**结果已生成但下载失败（此时会打印 URL，`--json` 带 `downloadsFailed`），**或** `history --all` 翻页中途失败但已取到的条目已保留（`--json` 带 `error.page`） |
+| 4 | 功能预留未实现（`video` / `shadow` / `collage` / `batch suite` / `batch detail`），调用会说明卡点与替代方案 |
+| 7 | 部分成功：**`gen` 部分张失败**，**或**结果已生成但下载失败（此时会打印 URL，`--json` 带 `downloadsFailed`），**或** `history --all` 翻页中断但已取到的条目已保留（`--json` 带 `error.page`）。注意 `batch` 有项失败是 **1** 不是 7 |
 
 `--json` 模式下 stdout 只有一份 JSON，进度与提示都走 stderr，可以直接管道消费。
 **命令抛出错误时也输出 JSON**（`{"error":{"code":"NOT_FOUND","message":"…"}}`），退出码不变，脚本无需解析 stderr。
@@ -307,7 +307,7 @@ pwish bg ./product.jpg --prompt "白色大理石台面"
 pwish dewatermark ./photo.jpg
 pwish erase ./photo.jpg --mask ./mask.png [--strength 3]
 pwish colorize ./bw-photo.jpg
-pwish convert ./photo.png --format jpg|png|webp|bmp|gif
+pwish convert ./photo.png --format webp   # 可选 jpg/png/webp/bmp/gif
 
 pwish history [--limit 20] [--all]   # --json: {items, truncated, total, returned, error?}
 pwish show <conversation_id>

@@ -38,10 +38,27 @@ export function isGlobalInstall(url = import.meta.url, env = process.env) {
   if (!u.includes("node_modules/pwish-cli/") && !u.includes("node_modules\\pwish-cli\\")) return false;
   // 在 node_modules 里还不够：`./node_modules/.bin/pwish`（项目本地依赖）也长这样。
   // 只有落在 npm 全局前缀下才算全局安装，否则一律视为「项目锁定的版本」，不碰。
+  // 传进来的是 file:// URL，必须转成真实路径再比较前缀——
+  // 以前直接 startsWith 前缀，而 "file:///usr/local/…" 永远不以 "/usr/local" 开头，
+  // 所以这个分支从来不会命中
+  const asPath = toFsPath(u);
   const globalPrefix = env.npm_config_prefix || env.PREFIX || "";
-  if (globalPrefix && u.startsWith(globalPrefix)) return true;
-  // 拿不到前缀时按常见全局路径判断（nvm / Homebrew / 系统 node 全局 lib）
-  return /[\/\\](lib[\/\\]node_modules|\.nvm[\/\\]versions[\/\\]node[\/\\]|npm-global|AppData[\/\\]Roaming[^\/\\]*npm)[\/\\]/i.test(u);
+  if (globalPrefix && asPath.startsWith(globalPrefix)) return true;
+  // 拿不到前缀时按常见全局路径判断（nvm / Homebrew / 系统 node 全局 lib / Windows AppData）
+  // 注意别把分隔符写进分支里：`[\/\\][\/\\]npm` 这种等于要求两个连续分隔符，永远不匹配
+  return /[\/\\](lib[\/\\]node_modules|\.nvm[\/\\]versions[\/\\]node[\/\\]|npm-global|npm|pnpm)[\/\\]/i.test(
+    asPath,
+  );
+}
+
+/** file:// URL → 本地路径（Windows 下还会去掉 /C: 的前导斜杠）。 */
+function toFsPath(u) {
+  if (!u.startsWith("file://")) return u;
+  try {
+    return decodeURIComponent(new URL(u).pathname).replace(/^\/([A-Za-z]:)/, "$1");
+  } catch {
+    return u;
+  }
 }
 
 export function shouldAutoUpgrade(env = process.env, { installedGlobally = isGlobalInstall() } = {}) {

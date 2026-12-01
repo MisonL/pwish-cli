@@ -39,10 +39,18 @@ if (claimed) {
   if (testFiles.length === 0) problems.push("test/ 下没有测试文件");
 }
 
-// 3) engines 下界必须真的能跑（测试用了 import.meta.dirname，需要 20.11+）
+// 3) engines 下界必须真的能跑（测试用了 import.meta.dirname 与 --test-timeout，都要 20.11+）
+//    以前只比 minor，于是 >=8.11 放行、合法的 >=22.0 反而被拒
 const engines = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).engines || {};
-const minor = Number(String(engines.node || "").replace(/[^\d.]/g, "").split(".")[1] || 0);
-if (minor < 11) problems.push(`package.json engines.node=${engines.node} 太低：测试用到 import.meta.dirname（20.11+）`);
+const m = String(engines.node || "").match(/(\d+)(?:\.(\d+))?/);
+const major = m ? Number(m[1]) : 0;
+const minor = m ? Number(m[2] || 0) : 0;
+const MIN = { major: 20, minor: 11 };
+if (major < MIN.major || (major === MIN.major && minor < MIN.minor)) {
+  problems.push(
+    `package.json engines.node=${engines.node} 太低：测试用到 import.meta.dirname / --test-timeout（需 >=${MIN.major}.${MIN.minor}）`,
+  );
+}
 
 if (problems.length) {
   console.error(`✗ 版本一致性检查失败（${problems.length} 项）`);

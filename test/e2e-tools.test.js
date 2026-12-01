@@ -383,11 +383,25 @@ test("--quiet 时不打进度行（脚本只要结果）", async (t) => {
   setQuiet(true);
   t.after(() => setQuiet(false));
 
+  // quiet 抑制的是 stderr（log），而 capture() 只收 stdout —— 以前这条断言
+  // 在 stdout 上找一个只存在于 stderr 的字符串，永远为真（假绿）。
+  const errLines = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (chunk) => {
+    errLines.push(String(chunk));
+    return true;
+  };
+  t.after(() => {
+    process.stderr.write = orig;
+    setQuiet(false);
+  });
   const res = await withEnv({ PWISH_TOKEN: TOKEN, PWISH_API_BASE: "http://127.0.0.1:1/api" }, () =>
     capture(() => main(["cutout", a, "-o", outDir, "--quiet"])),
   );
   assert.equal(res.code, 0, res.out);
-  assert.doesNotMatch(res.out, /抠图去背景：/);
+  const errText = errLines.join("");
+  assert.doesNotMatch(errText, /抠图去背景：/, `--quiet 下不该有进度行，实际 stderr：${errText}`);
+  assert.doesNotMatch(errText, /\d+%/, "--quiet 下不该有百分比进度");
 });
 
 test("任务进行中会输出中间进度（不是只有结束时一行）", async (t) => {

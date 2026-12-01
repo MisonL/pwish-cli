@@ -114,7 +114,18 @@ async function cmdLogin(args) {
   let token = args.flags.token || args._[1] || "";
   if (!token && !process.stdin.isTTY) token = await readStdin();
 
-  // 默认走本机登录页；--token 供 CI 与无浏览器环境使用
+  // 默认走本机登录页；--token 供 CI 与无浏览器环境使用。
+  // 非交互环境（stdin/stdout 都不是 TTY）里起登录页 = 没人能扫码/输密码，
+  // 只会干等到 10 分钟超时。以前 agent 里敲一条 `pwish login` 就是卡死 10 分钟。
+  if (!token && !process.stdin.isTTY && !process.stdout.isTTY && !args.flags["no-open"]) {
+    throw new UserError(
+      "当前是非交互环境（没有终端可在浏览器里登录）。\n" +
+        "请改用：pwish login --token 'v2,<user_id>,482,<…>'\n" +
+        "或从标准输入读：echo \"$PWISH_TOKEN\" | pwish login\n" +
+        "（确实想在本机开登录页，可加 --no-open 拿到链接后手动在浏览器打开）",
+      "NO_TTY",
+    );
+  }
   if (!token) return oauthLogin(args);
   return persistToken(token, { json: args.flags.json });
 }
@@ -140,8 +151,20 @@ function describeMembership(quota) {
   return parts.join(" · ");
 }
 
+/**
+ * 额度接口（vips/all-free-counts）对无效 token 也回 200，所以它证明不了登录态。
+ *
+ * 以前 whoami / quota / --dry-run 只看这个接口，于是「格式合法但已失效」的 token
+ * 会被报成「账号正常、还有 10 次额度」，而真正干活时每条命令都 401。
+ * SKILL 又把 whoami 写成 agent 的健康检查入口——这个判据在最需要它的场景下失效。
+ */
+async function assertLoginUsable(client) {
+  await verifyToken(client);
+}
+
 async function cmdWhoami(args) {
   const client = clientFromConfig(args.flags);
+  await assertLoginUsable(client);
   const quota = summarizeQuota(await freeCounts(client));
   const cached = readCachedUser();
   const out = {
@@ -223,8 +246,13 @@ export function parseImageCount(raw, { max = 10 } = {}) {
 /** 只读额度快照（dry-run 用，不做预检判定、不打印告警）。 */
 async function readQuota(client) {
   try {
+    // --dry-run 的职责就是「花钱前先验证」，拿着无效 token 报「剩余 10 次」
+    // 是它最不该犯的错：先确认 token 还能用。
+    await verifyToken(client);
     return summarizeQuota(await freeCounts(client));
-  } catch {
+  } catch (err) {
+    // 登录态问题必须报出来；额度接口抖动才降级成「未知」
+    if (err?.code === "UNAUTHORIZED" || err?.status === 401 || err?.status === 403) throw err;
     return null;
   }
 }
@@ -345,6 +373,7 @@ function pickRemain(quota, kind, key) {
 
 async function cmdQuota(args) {
   const client = clientFromConfig(args.flags);
+  await assertLoginUsable(client);
   const quota = summarizeQuota(await freeCounts(client));
 
   if (args.flags.json) {
@@ -379,7 +408,7 @@ async function cmdQuota(args) {
     say(`  ${padDisplay(label, 28)} ${quotaCell(quota.designer[key])}`);
   }
 
-  say(`\n${cyan}图片工具（今日剩余次数）`);
+  say(`\n${cyan}图片工具（当前剩余次数）`);
   for (const [label, key] of TOOL_ROWS) {
     const { remain } = quota.tools[key] || {};
     // 个别工具的计数不参与放行（实测 0 次也能用），别让「0」误导用户
@@ -916,7 +945,11 @@ async function cmdBatch(args) {
       "BATCH_UNSUPPORTED",
     );
   }
-  if (name === "suite" || name === "detail") return cmdPlanned("batch-suite", args);
+  if (name === "suite" || name === "detail") {
+    // 两个命令都走「官方批量套图」这一条预留：文案里说明是针对哪个命令，
+    // 否则 batch detail 会让人以为得到的是详情图的卡点
+    return cmdPlanned("batch-suite", args, { command: name });
+  }
   const tool = TOOLS[name];
   if (!tool) {
     throw new UserError(
@@ -1401,7 +1434,16 @@ async function cmdGen(args) {
   const okCount = results.filter((r) => r.ok).length;
   if (!okCount) {
     const first = results.find((r) => !r.ok);
-    throw new ApiError(`全部生成失败${first?.error ? `：${first.error}` : ""}`, { code: "GENERATION_FAILED", payload: first?.raw });
+    const ids = results.map((r) => r.taskId);
+    // 建单即扣额度：失败/超时时必须把 id 交出去，否则用户只能重跑（二次扣费）。
+    // --quiet 下进度行被吞掉，这里再打一行到 stderr（stdout 仍只有结果）。
+    const err = new ApiError(
+      `全部生成失败${first?.error ? `：${first.error}` : ""}` +
+        (ids.length ? `\n已提交的任务 id（额度可能已扣，稍后可用 \`pwish task <id>\` 取回）：\n  ${ids.join("\n  ")}` : ""),
+      { code: "GENERATION_FAILED", payload: first?.raw, taskIds: ids },
+    );
+    err.taskIds = ids;
+    throw err;
   }
 
   const downloaded = [];
@@ -1427,13 +1469,12 @@ async function cmdGen(args) {
       // 建任务中途失败时，已创建的任务也要能被用户拿回去重取
       taskIds: results.map((r) => r.taskId),
       prompt,
-      images: results.flatMap((r) =>
-        r.images.map((img) => ({
-          taskId: r.taskId,
-          url: img.url,
-          file: downloaded.find((d) => d.file.includes(r.taskId.slice(0, 8)))?.file || null,
-        })),
-      ),
+      // 一个任务可能回多张图：按 taskId 前缀筛出的文件列表要按顺序一一对应，
+      // 以前每个 img 都取 find() 的第一个 → 两张图指向同一个文件
+      images: results.flatMap((r) => {
+        const mine = downloaded.filter((d) => d.file.includes(r.taskId.slice(0, 8)));
+        return r.images.map((img, i) => ({ taskId: r.taskId, url: img.url, file: mine[i]?.file || null }));
+      }),
       files: downloaded.map((d) => d.file),
       failed: results.filter((r) => !r.ok).map((r) => ({ taskId: r.taskId, error: r.error })),
       downloadsFailed: downloadFailed,
@@ -1839,7 +1880,12 @@ async function cmdHistory(args) {
       } else if (batch.length < perPage) {
         break;
       }
-      if (!batch.length) break;
+      if (!batch.length) {
+        // 服务端说还有 total 条、却回空页（分页参数失效/越界）：这不能当「拉完了」，
+        // 否则一次丢几十条还报成功。标记截断，让调用方知道数据不完整。
+        if (serverTotal !== null && items.length < serverTotal) truncated = true;
+        break;
+      }
       if (page === 20 && (serverTotal === null || items.length < serverTotal)) truncated = true;
     }
   } else {
@@ -1860,7 +1906,14 @@ async function cmdHistory(args) {
       code: pageError.code,
     });
   }
-  if (!items.length) return say("暂无历史会话"), 0;
+  if (!items.length) {
+    // 服务端报了总数却一条没给：说清楚是「取不到」而不是「你没有历史」
+    if (serverTotal) {
+      say(`${yellow}! 站点记录 ${serverTotal} 个会话，但本次一页都没取到（分页参数可能被拒）${reset}`);
+      return 7;
+    }
+    return say("暂无历史会话"), 0;
+  }
   for (const it of items) {
     const when = it.created_at ? new Date(it.created_at * 1000).toLocaleString("zh-CN") : "";
     say(`${it.conversation_id}  ${dim}${when}  ${it.title || "(无标题)"}`);
@@ -1913,6 +1966,16 @@ async function cmdDownload(args) {
     );
   }
 
+  // --no-download 在这个命令上以前被完全忽略（只用于 outDir 校验），照样落盘
+  if (args.flags["no-download"]) {
+    if (args.flags.json) {
+      json({ files: [], urls });
+      return 0;
+    }
+    for (const u of urls) say(u);
+    return 0;
+  }
+
   const stamp = timestamp();
   const files = [];
   const failed = [];
@@ -1939,7 +2002,7 @@ async function cmdDownload(args) {
 }
 
 /** 预留功能的统一出口：打印卡点与替代方案，退出码 4（未实现，不是参数错误）。 */
-function cmdPlanned(key, args) {
+function cmdPlanned(key, args, { command } = {}) {
   const item = PLANNED[key];
   if (args.flags.json) {
     json({
@@ -1951,9 +2014,13 @@ function cmdPlanned(key, args) {
       need: item?.need,
       alternative: item?.alternative,
       endpoint: item?.endpoint ?? null,
+      ...(command ? { command } : {}),
     });
   } else {
     say(`${cyan}◆ ${item?.label || key}${reset}`);
+    // 说清是哪个子命令命中的：batch detail 会走到同一条官方批量管线，
+    // 不点明的话用户拿到的是套图的替代方案，容易被带偏
+    if (command) say(`${dim}（命令：pwish batch ${command}；与 batch suite 共用同一条官方批量管线）${reset}`);
     say(plannedNotice(key));
   }
   return 4;
@@ -2036,7 +2103,7 @@ const EXIT_CODES = {
   2: "参数或用法错误",
   3: "未登录 / 登录态失效",
   4: "功能预留未实现",
-  7: "部分成功（有任务失败、下载失败或翻页中断）",
+  7: "部分成功（gen 部分张失败 / 下载失败 / history 翻页中断；batch 有项失败是 1）",
 };
 
 /** `pwish help --json` 的载荷；除版本号外全部由真实注册表推导。 */
@@ -2140,6 +2207,9 @@ ${cyan}预留（尚未实现/未验证，调用会说明卡点与替代方案）
 ${cyan}其他
   pwish models                  列出模型/比例/清晰度
   pwish skill --install         安装 agent skill
+  --timeout <秒> 只影响「等待生成/处理」的上限（默认 300s，套图/详情图 900s），
+                不含上传与下载耗时
+  --no-download  只生成不落盘：单图与 gen 打印 URL，download 也只给 URL
   全局：--json 机器可读输出   --out/-o 输出目录（默认 out/，可用 PWISH_OUT 覆盖）
         --force 跳过额度预检（账号还有会员权益但 CLI 判为 0 时用）
         --quiet 只输出结果行，不打印进度（脚本用；也可用 PWISH_QUIET=1）
@@ -2153,8 +2223,33 @@ ${dim}接口来自 picwish 网页版同源 API，生成图片带水印（免费�
 
 const require = createRequire(import.meta.url);
 
+/**
+ * 参数解析失败时的 `--json` 兜底判定。
+ *
+ * 解析成功后一律以解析结果为准；但 `--json --bogus` 这种在 parseArgs 里就抛的输入
+ * 走不到那一步，于是 stdout 一个字节都没有——而文档承诺「出错也输出 JSON」。
+ * 这里只做**最保守**的识别：`--` 之后的不算，`--json=false/0` 不算。
+ */
+export function wantsJsonFromArgv(argv = []) {
+  const cut = argv.indexOf("--");
+  const head = cut >= 0 ? argv.slice(0, cut) : argv;
+  return head.some((a) => {
+    if (a === "--json") return true;
+    if (!a.startsWith("--json=")) return false;
+    const v = a.slice("--json=".length).toLowerCase();
+    return !["", "0", "false", "no"].includes(v);
+  });
+}
+
 export async function main(argv) {
-  const args = parseArgs(argv);
+  let args;
+  try {
+    args = parseArgs(argv);
+  } catch (err) {
+    // 解析都没过，只能退回裸扫 argv，否则 --json 时 stdout 是空的
+    setJsonMode(wantsJsonFromArgv(argv));
+    throw err;
+  }
   setQuiet(args.flags.quiet || Boolean(process.env.PWISH_QUIET));
   // 让 bin 在出错时知道要不要输出 JSON：用解析结果，不再裸扫 argv
   setJsonMode(args.flags.json);
