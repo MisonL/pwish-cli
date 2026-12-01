@@ -56,7 +56,7 @@ test("state 不匹配时拒绝打开授权页", async (t) => {
   assert.equal(res.status, 400);
 });
 
-test("完整授权码 + PKCE 流程：登录页 → session → callback → token", async (t) => {
+test("完整授权码流程：登录页 → session → callback → token", async (t) => {
   const auth = await startAuthServer({ timeoutMs: 8000 });
   t.after(() => auth.close());
   await openPage(auth);

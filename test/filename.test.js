@@ -57,3 +57,14 @@ test("fitName 按字节裁剪并保留结尾（中文 3 字节）", async () => 
   assert.ok(out.endsWith("-cutout-2026-11-29T06-51-55"), "结尾必须保留");
   assert.equal(fitName("short", 240), "short");
 });
+
+test("文件大小格式：小于 1KB 显示字节，不再出现「0 KB」", async () => {
+  const { formatBytes } = await import("../src/cli.js");
+  assert.equal(formatBytes(0), "0 B");
+  assert.equal(formatBytes(12), "12 B");
+  assert.equal(formatBytes(1023), "1023 B");
+  assert.equal(formatBytes(1024), "1 KB");
+  assert.equal(formatBytes(53807), "53 KB");
+  assert.equal(formatBytes(1536000), "1.5 MB");
+  assert.equal(formatBytes(undefined), "0 B", "空值也不能抛");
+});

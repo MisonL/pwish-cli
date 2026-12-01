@@ -699,6 +699,14 @@ async function runToolOnce(client, name, image, args, { quiet = false } = {}) {
   const opts = toolOptions(name, args, image);
 
   if (!quiet) log(`${dim}${tool.label}：${path.basename(image)}`);
+  // 单图工具以前等待期间**一句话都不打**：几十秒到几分钟的黑屏，
+  // 人和 agent 都只能猜是不是卡住了。这里补上和 gen 一致的进度输出。
+  // 传 onProgress 而不是闭包进 tools：输出层不该被塞进纯客户端逻辑。
+  if (!quiet) {
+    opts.onProgress = ({ progress }) => {
+      if (progress > 0) log(`${dim}  ${Math.round(progress)}%${reset}`);
+    };
+  }
   const { taskId, data } = await tool.run(client, opts);
   const urls = resultUrls(data);
   if (!urls.length) throw new ApiError(`${tool.label}未返回图片`, { code: "NO_RESULT", payload: data });
@@ -776,7 +784,7 @@ async function cmdTool(name, args) {
     return downloadFailed.length ? 7 : 0;
   }
   say(`${green}✓ ${tool.label}完成${taskId ? `  任务: ${taskId}` : ""}`);
-  for (const d of saved) say(`  ${d.file} ${dim}(${(d.bytes / 1024).toFixed(0)} KB)`);
+  for (const d of saved) say(`  ${d.file} ${dim}(${formatBytes(d.bytes)})`);
   if (args.flags["no-download"]) for (const u of urls) say(`  ${u}`);
   await quotaAfterRun(client, { kind: "tool", key: name, label: tool.label, before });
   if (downloadFailed.length) {
@@ -785,6 +793,15 @@ async function cmdTool(name, args) {
     return 7;
   }
   return 0;
+}
+
+
+/** 人类可读的文件大小：<1KB 显示字节数，避免出现「0 KB」这种看起来像坏了的输出。 */
+export function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
 const IMAGE_EXT = /\.(jpe?g|png|webp|bmp|gif|heic|avif)$/i;
@@ -1362,7 +1379,7 @@ async function cmdGen(args) {
   }
 
   say(`${green}✓ 完成 ${okCount}/${results.length} 张  会话: ${conversations}`);
-  for (const d of downloaded) say(`  ${d.file} ${dim}(${(d.bytes / 1024).toFixed(0)} KB)`);
+  for (const d of downloaded) say(`  ${d.file} ${dim}(${formatBytes(d.bytes)})`);
   await quotaAfterRun(client, { kind: "model", key: model.key, label: model.key, before });
   for (const r of results.filter((x) => !x.ok)) say(`  ${yellow}! ${r.taskId} 失败: ${r.error || "无图片返回"}`);
   if (downloadFailed.length) {
@@ -1506,7 +1523,7 @@ async function cmdSuite(args) {
   }
 
   say(`${green}✓ 套图完成 ${total} 张  会话: ${out.conversationId}`);
-  for (const d of downloaded) say(`  [${d.scene}] ${d.file} ${dim}(${(d.bytes / 1024).toFixed(0)} KB)`);
+  for (const d of downloaded) say(`  [${d.scene}] ${d.file} ${dim}(${formatBytes(d.bytes)})`);
   await quotaAfterRun(client, { kind: "design", key: "suite", label: "套图", before });
   if (downloadFailed.length) {
     say(`${yellow}! ${downloadFailed.length} 张下载失败（额度已消耗），可用下面的 URL 手动重取：${reset}`);
@@ -1649,7 +1666,7 @@ async function cmdDetail(args) {
   }
 
   say(`${green}✓ 详情图完成 ${total} 张  会话: ${out.conversationId}`);
-  for (const d of downloaded) say(`  [${d.scene}] ${d.file} ${dim}(${(d.bytes / 1024).toFixed(0)} KB)`);
+  for (const d of downloaded) say(`  [${d.scene}] ${d.file} ${dim}(${formatBytes(d.bytes)})`);
   await quotaAfterRun(client, { kind: "design", key: "detail", label: "详情图", before });
   if (downloadFailed.length) {
     say(`${yellow}! ${downloadFailed.length} 张下载失败（额度已消耗），可用下面的 URL 手动重取：${reset}`);

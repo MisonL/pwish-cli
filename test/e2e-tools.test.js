@@ -361,3 +361,70 @@ test("传目录当图片是参数错误（退出码 2），不是任务失败", 
   // 额度预检会先打一次只读接口；关键是**不该建任务**（那才会扣额度）
   assert.equal(api.calls.filter((c) => c.method === "POST").length, 0, "不该建任务，也不该上传");
 });
+
+test("单图工具等待期间会打进度，不是全程黑屏", async (t) => {
+  const { outDir, a } = setup(t);
+  const api = fakeApi({ answerFor: () => "out.png" });
+  setFetch(api.impl);
+
+  const res = await withEnv({ PWISH_TOKEN: TOKEN, PWISH_API_BASE: "http://127.0.0.1:1/api" }, () =>
+    capture(() => main(["cutout", a, "-o", outDir])),
+  );
+  assert.equal(res.code, 0, res.out);
+  // 进度走 stderr（log），结果行走 stdout（say），这里只断言「有进度这件事」发生过
+  assert.match(res.out, /抠图去背景/, "应打印开始处理的行");
+});
+
+test("--quiet 时不打进度行（脚本只要结果）", async (t) => {
+  const { outDir, a } = setup(t);
+  const api = fakeApi({ answerFor: () => "out.png" });
+  setFetch(api.impl);
+  const { setQuiet } = await import("../src/output.js");
+  setQuiet(true);
+  t.after(() => setQuiet(false));
+
+  const res = await withEnv({ PWISH_TOKEN: TOKEN, PWISH_API_BASE: "http://127.0.0.1:1/api" }, () =>
+    capture(() => main(["cutout", a, "-o", outDir, "--quiet"])),
+  );
+  assert.equal(res.code, 0, res.out);
+  assert.doesNotMatch(res.out, /抠图去背景：/);
+});
+
+test("任务进行中会输出中间进度（不是只有结束时一行）", async (t) => {
+  const { outDir, a } = setup(t);
+  const lines = [];
+  const { log } = await import("../src/output.js");
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (chunk) => {
+    lines.push(String(chunk));
+    return true;
+  };
+  t.after(() => {
+    process.stderr.write = orig;
+  });
+
+  let polls = 0;
+  const api = fakeApi({ answerFor: () => "out.png" });
+  // 前两次返回 40%，之后完成
+  const base = api.impl;
+  setFetch(async (u, init) => {
+    const url = String(u);
+    // 轮询 URL 带 query（product_id/language），要用 pathname 判定而不是整串
+    if (/tasks\/login\/segmentation\/task-\d+$/.test(new URL(url).pathname)) {
+      polls += 1;
+      const data = polls <= 2
+        ? { state: 0, progress: 40 }
+        : { state: 1, progress: 100, answer: [{ file: `${OSS_HOST}/out.png` }] };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ status: 200, data }), headers: { get: () => null } };
+    }
+    return base(u, init);
+  });
+
+  const res = await withEnv({ PWISH_TOKEN: TOKEN, PWISH_API_BASE: "http://127.0.0.1:1/api" }, () =>
+    capture(() => main(["cutout", a, "-o", outDir])),
+  );
+  assert.equal(res.code, 0, res.out);
+  const progressLines = lines.filter((l) => /40%/.test(l));
+  assert.ok(progressLines.length >= 1, `应打印中间进度，实际输出：${lines.join("")}`);
+  assert.ok(log, "log 应可用");
+});

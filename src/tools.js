@@ -30,22 +30,23 @@ async function create(client, endpoint, body, label) {
 }
 
 /** 轮询查询接口，直到 progress 100。 */
-function poll(client, endpoint, taskId, timeoutMs, query) {
+function poll(client, endpoint, taskId, timeoutMs, query, { onProgress } = {}) {
   return pollTask(() => client.request(`${endpoint}/${taskId}`, { query }).then((r) => r.data), {
     timeoutMs,
     intervalMs: 2000,
+    onProgress,
   });
 }
 
-async function run(client, { file, prefix = PREFIX.general, endpoint, body, timeoutMs, label }) {
+async function run(client, { file, prefix = PREFIX.general, endpoint, body, timeoutMs, label, onProgress }) {
   const { resourceId } = await uploadFile(client, file, prefix);
   const taskId = await create(client, endpoint, body(resourceId), label);
-  const data = await poll(client, endpoint, taskId, timeoutMs);
+  const data = await poll(client, endpoint, taskId, timeoutMs, undefined, { onProgress });
   return { taskId, data, resourceId };
 }
 
 /** 抠图：输出透明底 PNG。 */
-export function removeBackground(client, { file, timeoutMs = 300_000 } = {}) {
+export function removeBackground(client, { file, timeoutMs = 300_000, onProgress } = {}) {
   return run(client, {
     file,
     prefix: PREFIX.cutout,
@@ -58,12 +59,13 @@ export function removeBackground(client, { file, timeoutMs = 300_000 } = {}) {
       bg_color: "",
     }),
     timeoutMs,
+    onProgress,
     label: "抠图",
   });
 }
 
 /** 变清晰 / 放大。type: 0=照片, 1=通用, 2=文字。 */
-export function upscale(client, { file, type = 1, scaleFactor = 2, timeoutMs = 300_000 } = {}) {
+export function upscale(client, { file, type = 1, scaleFactor = 2, timeoutMs = 300_000, onProgress } = {}) {
   return run(client, {
     file,
     endpoint: "tasks/login/scale",
@@ -75,6 +77,7 @@ export function upscale(client, { file, type = 1, scaleFactor = 2, timeoutMs = 3
       website: "zh",
     }),
     timeoutMs,
+    onProgress,
     label: "变清晰",
   });
 }
@@ -107,7 +110,7 @@ export function expansionForTarget({ width, height, to }) {
  * 图像扩展（扩图）：按比例向四边外扩，或用 `to` 目标画幅自动计算外扩量。
  * 四边取值 0-1，表示相对原图各边长的外扩比例。
  */
-export async function expandImage(client, { file, to, left, right, top, bottom, timeoutMs = 300_000 } = {}) {
+export async function expandImage(client, { file, to, left, right, top, bottom, timeoutMs = 300_000, onProgress } = {}) {
   const up = await uploadFile(client, file, PREFIX.general);
   const edgeOf = (v) => {
     if (v === undefined || v === null || v === "") return 0;
@@ -142,7 +145,7 @@ export async function expandImage(client, { file, to, left, right, top, bottom, 
     vertical_expansion_ratio: 1,
   };
   const taskId = await create(client, "tasks/login/self-image-expand", body, "扩图");
-  const data = await poll(client, "tasks/login/self-image-expand", taskId, timeoutMs);
+  const data = await poll(client, "tasks/login/self-image-expand", taskId, timeoutMs, undefined, { onProgress });
   return { taskId, data, resourceId: up.resourceId };
 }
 
@@ -153,7 +156,7 @@ export const TRANSLATE_LANGS = [
 ];
 
 /** 图片翻译：上传 → 建任务 → 轮询，结果在 data.images[].image。 */
-export async function translateImage(client, { file, from = "CHS", to = "ENG", timeoutMs = 600_000 } = {}) {
+export async function translateImage(client, { file, from = "CHS", to = "ENG", timeoutMs = 600_000, onProgress } = {}) {
   const norm = (v) => {
     const upper = String(v).toUpperCase();
     return upper === "AUTO" ? "auto" : upper;
@@ -181,7 +184,7 @@ export async function translateImage(client, { file, from = "CHS", to = "ENG", t
     source_resource_ids: [up.resourceId],
   };
   const taskId = await create(client, "tasks/login/external/image-translate", body, "图片翻译");
-  const data = await poll(client, "tasks/login/external/image-translate", taskId, timeoutMs);
+  const data = await poll(client, "tasks/login/external/image-translate", taskId, timeoutMs, undefined, { onProgress });
   return { taskId, data, resourceId: up.resourceId };
 }
 
@@ -191,7 +194,7 @@ export async function translateImage(client, { file, from = "CHS", to = "ENG", t
  * 服务端要求**正好 2 张**源图（`product-restore requires exactly 2 source images`），
  * 走的是 gem-image-edit 而不是普通工具接口，所以参数里要带 provider_model 与 aspect_ratio。
  */
-export async function restoreProduct(client, { images, size = "1:1", quality = "high", timeoutMs = 600_000 } = {}) {
+export async function restoreProduct(client, { images, size = "1:1", quality = "high", timeoutMs = 600_000, onProgress } = {}) {
   const list = [].concat(images || []).filter(Boolean);
   if (list.length !== 2) {
     throw new UserError(`商品还原需要正好 2 张图（服务端限制），当前给了 ${list.length} 张`, "BAD_INPUT_COUNT");
@@ -214,17 +217,18 @@ export async function restoreProduct(client, { images, size = "1:1", quality = "
     pattern: "economy",
   };
   const taskId = await create(client, "tasks/login/external/gem-image-edit", body, "商品还原");
-  const data = await poll(client, "tasks/login/external/gem-image-edit", taskId, timeoutMs);
+  const data = await poll(client, "tasks/login/external/gem-image-edit", taskId, timeoutMs, undefined, { onProgress });
   return { taskId, data, resourceIds: uploaded.map((u) => u.resourceId) };
 }
 
 /** 高清修复（老照片 / 模糊低清图的超分修复）。 */
-export function restorePhoto(client, { file, type = 0, timeoutMs = 300_000 } = {}) {
+export function restorePhoto(client, { file, type = 0, timeoutMs = 300_000, onProgress } = {}) {
   return run(client, {
     file,
     endpoint: "tasks/login/scale-pro",
     body: (source) => ({ source_resource_id: source, type }),
     timeoutMs,
+    onProgress,
     label: "高清修复",
   });
 }
@@ -233,7 +237,7 @@ export function restorePhoto(client, { file, type = 0, timeoutMs = 300_000 } = {
  * AI 换背景：先抠出透明底，再把透明底交给背景生成接口，
  * 一次返回多张候选图（image_1…image_4）。
  */
-export async function changeBackground(client, { file, prompt = "", timeoutMs = 600_000 } = {}) {
+export async function changeBackground(client, { file, prompt = "", timeoutMs = 600_000, onProgress } = {}) {
   const cut = await removeBackground(client, { file, timeoutMs });
   const cutUrl = resultUrls(cut.data)[0];
   if (!cutUrl) throw new Error("抠图未返回透明底图片，无法换背景");
@@ -250,7 +254,7 @@ export async function changeBackground(client, { file, prompt = "", timeoutMs = 
     const body = { source_resource_id: resourceId };
     if (prompt) body.prompt = prompt;
     const taskId = await create(client, "tasks/login/background", body, "换背景");
-    const data = await poll(client, "tasks/login/background", taskId, timeoutMs);
+    const data = await poll(client, "tasks/login/background", taskId, timeoutMs, undefined, { onProgress });
     return { taskId, data, resourceId, cutoutTaskId: cut.taskId };
   } finally {
     fs.rmSync(tmp, { force: true });
@@ -258,18 +262,19 @@ export async function changeBackground(client, { file, prompt = "", timeoutMs = 
 }
 
 /** 去水印（自动识别水印区域）。 */
-export function removeWatermark(client, { file, timeoutMs = 300_000 } = {}) {
+export function removeWatermark(client, { file, timeoutMs = 300_000, onProgress } = {}) {
   return run(client, {
     file,
     endpoint: "tasks/login/auto-watermark-image",
     body: (source) => ({ source_resource_id: source, other_task_id: "", task_type: 302 }),
     timeoutMs,
+    onProgress,
     label: "去水印",
   });
 }
 
 /** 去杂物 / 擦除：mask 是标注要擦除区域的蒙版图。 */
-export async function removeObject(client, { file, mask, strength = 3, timeoutMs = 300_000 } = {}) {
+export async function removeObject(client, { file, mask, strength = 3, timeoutMs = 300_000, onProgress } = {}) {
   const source = await uploadFile(client, file, PREFIX.general);
   const masked = await uploadFile(client, mask, PREFIX.general);
   const taskId = await create(
@@ -289,7 +294,7 @@ export async function removeObject(client, { file, mask, strength = 3, timeoutMs
     },
     "去杂物",
   );
-  const data = await poll(client, "tasks/login/object-refine", taskId, timeoutMs);
+  const data = await poll(client, "tasks/login/object-refine", taskId, timeoutMs, undefined, { onProgress });
   return { taskId, data, resourceId: source.resourceId };
 }
 
@@ -316,12 +321,12 @@ export function garmentBody({ mode = "mannequin", ratio = "1:1", resourceId }) {
   };
 }
 
-export async function garmentModel(client, { file, mode = "mannequin", ratio = "1:1", timeoutMs = 600_000 } = {}) {
+export async function garmentModel(client, { file, mode = "mannequin", ratio = "1:1", timeoutMs = 600_000, onProgress } = {}) {
   const isFlatLay = mode === "flatlay";
   const up = await uploadFile(client, file);
   const body = garmentBody({ mode, ratio, resourceId: up.resourceId });
   const taskId = await create(client, "tasks/login/external/gem-image-edit", body, isFlatLay ? "平铺图" : "幽灵模特");
-  const data = await poll(client, "tasks/login/external/gem-image-edit", taskId, timeoutMs);
+  const data = await poll(client, "tasks/login/external/gem-image-edit", taskId, timeoutMs, undefined, { onProgress });
   return { taskId, data, resourceId: up.resourceId };
 }
 
@@ -329,23 +334,25 @@ export async function garmentModel(client, { file, mode = "mannequin", ratio = "
  * 去褶皱（服装 / 布料褶皱消除）。
  * alpha 是 0 以上的数字（传布尔会被服务端拒绝：`must be equal or greater than 0`）。
  */
-export function removeWrinkle(client, { file, alpha = 0, timeoutMs = 300_000 } = {}) {
+export function removeWrinkle(client, { file, alpha = 0, timeoutMs = 300_000, onProgress } = {}) {
   return run(client, {
     file,
     endpoint: "tasks/login/external/remove-wrinkle",
     body: (source) => ({ source_resource_id: source, alpha: Number(alpha) || 0 }),
     timeoutMs,
+    onProgress,
     label: "去褶皱",
   });
 }
 
 /** 黑白照片上色。 */
-export function colorize(client, { file, timeoutMs = 300_000 } = {}) {
+export function colorize(client, { file, timeoutMs = 300_000, onProgress } = {}) {
   return run(client, {
     file,
     endpoint: "tasks/login/colorization",
     body: (source) => ({ source_resource_id: source }),
     timeoutMs,
+    onProgress,
     label: "上色",
   });
 }
@@ -353,7 +360,7 @@ export function colorize(client, { file, timeoutMs = 300_000 } = {}) {
 const CONVERT_FORMATS = { jpg: "jpg", jpeg: "jpg", png: "png", webp: "webp", bmp: "bmp", gif: "gif" };
 
 /** 图片格式转换。 */
-export async function convertFormat(client, { file, format = "png", timeoutMs = 180_000 } = {}) {
+export async function convertFormat(client, { file, format = "png", timeoutMs = 180_000, onProgress } = {}) {
   const target = CONVERT_FORMATS[String(format).toLowerCase()];
   if (!target) throw new Error(`不支持的格式：${format}（可用：${Object.keys(CONVERT_FORMATS).join(" / ")}）`);
   const { resourceId } = await uploadFile(client, file, PREFIX.general);
@@ -367,7 +374,7 @@ export async function convertFormat(client, { file, format = "png", timeoutMs = 
   const originalFormat = res.data?.original_format || path.extname(file).replace(".", "") || "png";
   const data = await poll(client, "tasks/image-conversion", taskId, timeoutMs, {
     original_format: originalFormat,
-  });
+  }, { onProgress });
   return { taskId, data, resourceId, format: target };
 }
 

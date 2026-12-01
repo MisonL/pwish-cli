@@ -300,3 +300,15 @@ test("每个工具都接受 --dry-run 且不发建任务请求", async (t) => {
   const taskCalls = api.calls.filter((x) => x.method === "POST" && /tasks\//.test(x.path));
   assert.deepEqual(taskCalls, [], "--dry-run 不应创建任务");
 });
+
+test("每个工具的轮询都把 onProgress 透传下去（漏了会全程黑屏且不报错）", async () => {
+  // 「参数在函数入口被解构掉」这类漏洞不会抛错，只会静默失效。
+  // 这里不跑完整链路，只检查源码里每个 poll(...) 调用都带了进度回调——
+  // 一次性把 14 个工具全盯住，比逐个写假服务稳。
+  const fs = await import("node:fs");
+  const src = fs.readFileSync(new URL("../src/tools.js", import.meta.url), "utf8");
+  const polls = [...src.matchAll(/await poll\(client,[^;]*?;/gs)].map((m) => m[0]);
+  assert.ok(polls.length >= 8, `poll 调用太少（${polls.length}），检查是不是正则失效了`);
+  const missing = polls.filter((c) => !c.includes("onProgress"));
+  assert.deepEqual(missing, [], `这些 poll 没传进度回调：\n${missing.join("\n")}`);
+});
