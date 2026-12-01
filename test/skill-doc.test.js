@@ -112,3 +112,27 @@ test("README 与 SKILL.md 的 --size 取值都与源码一致（同一问题修�
     assert.ok(row.includes(size), `README 的清晰度缺少 ${size}（源码：${sizes.join(", ")}）`);
   }
 });
+
+test("README 的「已实测」清单每行都带日期，且没有未来日期", () => {
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  const start = readme.indexOf("### 已经真实验证过的部分");
+  assert.ok(start > 0, "README 应有「已经真实验证过的部分」小节");
+  const section = readme.slice(start, readme.indexOf("### 欢迎协助补完", start));
+  assert.ok(section.length > 0, "小节应有内容");
+
+  const rows = section.split("\n").filter((l) => l.startsWith("| ") && l.includes("`") && !l.startsWith("| 能力"));
+  assert.ok(rows.length >= 5, `实测清单行数过少（${rows.length}）`);
+
+  const now = new Date();
+  for (const row of rows) {
+    // 每行要么写明日期（YYYY-MM-DD），要么显式标注「无成功样本 / 仅本地验证」——
+    // 不允许留空，空着就等于让读者以为「一直都成立」
+    const hasDate = /\d{4}-\d{2}-\d{2}/.test(row);
+    const hasCaveat = /无成功样本|仅本地|未对线上/.test(row);
+    assert.ok(hasDate || hasCaveat, `这一行既没有实测日期也没有标注局限：${row.slice(0, 60)}`);
+    for (const [, y, m, d] of row.matchAll(/(\d{4})-(\d{2})-(\d{2})/g)) {
+      const date = new Date(Number(y), Number(m) - 1, Number(d));
+      assert.ok(date <= now, `实测日期 ${y}-${m}-${d} 在未来`);
+    }
+  }
+});

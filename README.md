@@ -104,7 +104,7 @@ npm i -g pwish-cli@latest        # 手动升级
 ```bash
 npm run verify   # = check + format:check + test + pack:size（与 CI 四步一致）
 npm run check    # 自检：语法 / 未使用 import / 硬编码凭证 / 输出层规范
-npm test         # node --test，283 个用例
+npm test         # node --test，284 个用例
 npm run test:watch
 ```
 
@@ -468,9 +468,29 @@ pwish skill --install
 | `gen --mode stable` | 未实测 | `gen` 里只有 `gpt-image-2` 与 nano-banana 系列会下发 `pattern`（套图/详情图无条件下发） | 对应模型有额度 | `pwish gen "..." --mode stable` |
 | 高并发 / 大批量 | 未压测 | 需要足够额度才能跑几十张 | 大额度账号 | `pwish batch cutout 目录 --concurrency 4` |
 
-**已经真实验证过的部分**（可放心使用）：`gen`、`cutout`、`upscale`、`restore`、`whitebg`、`mannequin`、
-`flatlay`、`wrinkle`、`expand`、`translate`、`bg`、`dewatermark`、`erase`、`colorize`、`convert`、
-`batch <工具>`、`batch gen`、`history` / `show` / `task` / `download` / `queue` / `quota` / `whoami`。
+### 已经真实验证过的部分（**附实测日期**）
+
+「实测」指的是：对线上接口真实上传 → 建任务 → 轮询 → 下载，拿到能打开的结果文件；不只是跑通测试。
+
+| 能力 | 最近一次实测 | 当时的证据 |
+|---|---|---|
+| `cutout` `upscale` `restore` `bg` `dewatermark` `erase` `colorize` `convert` | 2026-11-26 | 8 个工具全链路跑通（0.2.0） |
+| `whitebg`（商品还原/白底） | 2026-11-27 | 939 KB PNG，额度 4 → 3（0.13.0） |
+| `translate`（图片翻译） | 2026-11-27 | 版式保留、文字替换成功（0.13.x） |
+| `wrinkle` / `mannequin` / `flatlay` | 2026-11-27 | 分别出图，额度 4→3 / 2→0 / 2→1（0.15.0） |
+| `expand`（扩图） | 2026-11-29 | 198 KB 正常落盘；顺带发现该工具不扣次数（0.22.1） |
+| `convert` / `dewatermark` 不扣次数 | 2026-11-29 | 连跑 3 次计数不动（0.22.2） |
+| `batch gen` | 2026-11-27 | 1 张图 → 1 张成品（nano-banana-pro） |
+| `batch <工具>` | **仅本地假服务验证** | 逐张成败/汇总/并发上限都有用例，**未对线上批量跑过** |
+| `history` / `show` / `task` / `download` / `queue` / `quota` / `whoami` | 2026-12-01 | 只读命令，每轮审查都复检 |
+| `gen`（一句话生图） | **2026-11-25**（早期） | 早期跑通；之后未再复测 |
+| `suite` / `detail` | **无成功样本** | 见上表，免费账号必失败 |
+
+**怎么读这张表**：日期就是「这条结论在当时成立」。接口是站点私有的、随时可能变，
+超过一个月的结论会慢慢变成「历史记录」而不是「当前事实」——真出问题时以你本机这次运行为准。
+
+> 维护约定：改动了某个工具的参数或结果解析，就把对应行的日期更新掉。
+> **不要因为「测试全绿」就去改这个日期**——测试证明的是本地逻辑，不是线上接口还认这个形状。
 
 ### 欢迎协助补完（提供额度 / 提 PR）
 
