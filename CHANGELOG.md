@@ -5,6 +5,22 @@
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-01
+
+### Added
+
+- **`--json` 载荷带 `quota` 字段**：`{before, remain, spent, stale}`。以前脚本要跟踪消耗
+  只能跑完再调一次 `quota --json` 或解析 stderr 的中文额度行
+  - `stale: true` 表示站点计数没更新（抠图/格式转换实测常驻不变），此时 `spent=0`
+    不代表没扣费——标记出来是为了防止脚本断言「这次免费」
+  - 覆盖 `cutout` / `batch <工具>` / `gen` / `batch gen` / `suite` / `detail`
+- **`batch` 总体进度**：TTY 下单行就地刷新 `抠图 3/10 · 成功 2 · 失败 1 · 预计还需 45s`，
+  收尾打印总耗时。非 TTY / `--quiet` / `--json` 下不输出（管道里写 `\r` 只会变成垃圾字符）
+
+### Tests
+
+- 307 → **310**（quota 字段契约、stale 语义、6 个入口都带 quota、e2e 断言真实载荷）
+
 ## [0.27.2] - 2026-12-01
 
 ### Fixed

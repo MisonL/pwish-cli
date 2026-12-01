@@ -104,7 +104,7 @@ npm i -g pwish-cli@latest        # 手动升级
 ```bash
 npm run verify   # = check + format:check + test + pack:size（与 CI 四步一致）
 npm run check    # 自检：语法 / 未使用 import / 硬编码凭证 / 输出层规范
-npm test         # node --test，307 个用例
+npm test         # node --test，310 个用例
 npm run test:watch
 ```
 
@@ -256,8 +256,17 @@ CLI 只做两件事：把非 0 视为可用、把 0 视为不可用（不扣次�
 **命令抛出错误时也输出 JSON**（`{"error":{"code":"NOT_FOUND","message":"…"}}`），退出码不变，脚本无需解析 stderr。
 注意 `--json=true` 与 `--json` 等价，`--` 之后的 `--json` 视为普通位置参数。
 
-**`--json` 模式下不打印额度行**（那行是给人看的）。要在脚本里跟踪消耗，跑完再执行一次
-`pwish quota --json` 读 `tools` / `models` 字段，或在任务成功后对比前后两次 `quota`。
+**`--json` 模式下不打印额度行**（那行是给人看的），但生成类命令的 JSON 载荷里带 `quota` 字段：
+
+```json
+"quota": { "before": 10, "remain": 9, "spent": 1, "stale": false }
+```
+
+- `spent` 是前后读数差；**`stale: true` 表示站点计数没更新**，此时 `spent=0` 不代表真没扣费
+  （实测抠图/格式转换计数常驻不变），别据此断言免费
+- 覆盖 `cutout`/`batch <工具>`/`gen`/`batch gen`/`suite`/`detail`
+
+需要全量额度明细时仍可用 `pwish quota --json`。
 
 部分失败不是 `error` 信封，而是各自的正常载荷加非 0 退出码：
 `task <id>` 找不到时是 `[{taskId, found:false}]`，`batch` 有失败项时是 `{total, ok, failed, results}`，
@@ -288,7 +297,7 @@ pwish flatlay ./shirt.jpg             # 平铺图：俯拍铺平
 pwish wrinkle ./shirt.jpg             # 去衣服褶皱
 pwish expand ./photo.jpg --to 16:9    # 图像扩展：自动算四边外扩量
 pwish translate ./poster.jpg --to ENG # 图片翻译：保留版式替换文字
-pwish batch cutout ./photos -o out/cut   # 批量抠图（目录里所有图片）
+pwish batch cutout ./photos -o out/cut   # 批量抠图（目录里所有图片；TTY 下显示 N/M 进度与预计剩余时间）
 pwish batch gen ./photos --prompt "白底商品图"   # 批量生图
 
 # 先看会花多少，确认后再跑（不上传、不建任务）

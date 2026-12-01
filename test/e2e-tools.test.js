@@ -477,3 +477,19 @@ test("已知免费工具（convert）跑完不多等 1.8 秒", async (t) => {
 });
 
 
+
+test("--json 输出里带 quota 字段（before/remain/spent/stale）", async (t) => {
+  const { outDir, a } = setup(t);
+  const api = fakeApi({ answerFor: () => "out.png" });
+  setFetch(api.impl);
+  const res = await withEnv({ PWISH_TOKEN: TOKEN, PWISH_API_BASE: "http://127.0.0.1:1/api" }, () =>
+    capture(() => main(["cutout", a, "-o", outDir, "--json"])),
+  );
+  assert.equal(res.code, 0, res.out);
+  const payload = JSON.parse(res.out);
+  assert.ok(payload.quota, "JSON 载荷里必须有 quota 字段");
+  for (const field of ["before", "remain", "spent", "stale"]) {
+    assert.ok(field in payload.quota, `quota 里缺少 ${field}`);
+  }
+  assert.equal(typeof payload.quota.stale, "boolean");
+});

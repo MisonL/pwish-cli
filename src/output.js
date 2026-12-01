@@ -26,7 +26,32 @@ export function setQuiet(value) {
 /** 进度/提示 → stderr，不污染可管道化的 stdout。 */
 export function log(msg) {
   if (quiet) return;
+  // 单行进度条占着同一行，写普通日志前先抹掉它，免得两行糊在一起
+  if (progressActive) clearProgress();
   process.stderr.write(`${msg}\n`);
+}
+
+/**
+ * 单行就地刷新的进度（批量任务用）。
+ *
+ * 只在 TTY 且非 quiet 时输出：管道/重定向里写 `\r` 会变成一堆垃圾字符，
+ * 测试环境也不是 TTY，天然不受影响。
+ */
+let progressActive = false;
+
+export function progress(msg) {
+  if (quiet || !process.stderr.isTTY) return;
+  const text = String(msg);
+  // `\x1b[K` 清掉本行残留：新内容比上次短时不会留下尾巴
+  process.stderr.write(`\r${text}\x1b[K`);
+  progressActive = true;
+}
+
+/** 收尾：把进度行抹掉，让后续输出从干净的一行开始。 */
+export function clearProgress() {
+  if (!progressActive) return;
+  process.stderr.write("\r\x1b[K");
+  progressActive = false;
 }
 
 /** 测试注入点：把结果行收集到内存，避免在用例里改 process.stdout 影响测试报告输出。 */

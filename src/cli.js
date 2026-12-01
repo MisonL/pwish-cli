@@ -22,7 +22,7 @@ import {
   TARGET_ASPECT,
   TRANSLATE_LANGS,
 } from "./tools.js";
-import { log, say, json, cyan, green, yellow, dim, reset, setQuiet, setJsonMode } from "./output.js";
+import { log, say, json, cyan, green, yellow, dim, reset, setQuiet, setJsonMode, progress, clearProgress } from "./output.js";
 import { timestamp, safeName } from "./filename.js";
 import { PLANNED, plannedNotice } from "./planned.js";
 import { isFreeTool } from "./quota.js";
@@ -297,6 +297,33 @@ async function quotaAfterRun(client, { kind, key, label, before }) {
     return { remain, before: prev };
   } catch {
     return null;
+  }
+}
+
+
+/**
+ * `--json` 模式下给脚本读的额度变化。
+ *
+ * 与 quotaAfterRun 的区别：不 sleep、不打日志（进度行不该混进 JSON），
+ * 只做一次读取。站点计数有传播延迟，所以 spent 可能是 0——用 stale 标出来，
+ * 脚本别据此断言「没扣费」。
+ */
+export async function quotaDelta(client, { kind, key, before }) {
+  try {
+    const quota = summarizeQuota(await freeCounts(client));
+    const remain =
+      kind === "tool" ? toolRemainOf(quota, key) : kind === "model" ? modelRemain(quota, key) : quota.designer?.[key];
+    const prev = pickRemain(before, kind, key);
+    const spent = typeof remain === "number" && typeof prev === "number" ? prev - remain : null;
+    return {
+      before: prev ?? null,
+      remain: remain ?? null,
+      // 站点计数常常不随调用递减，此时 spent=0 不代表真没扣
+      spent,
+      stale: spent === 0,
+    };
+  } catch {
+    return { before: null, remain: null, spent: null, stale: true };
   }
 }
 
@@ -783,7 +810,14 @@ async function cmdTool(name, args) {
   const { taskId, urls, saved, downloadFailed } = await runToolOnce(client, name, image, args);
 
   if (args.flags.json) {
-    json({ tool: name, taskId, images: urls, files: saved.map((d) => d.file), downloadsFailed: downloadFailed });
+    json({
+      tool: name,
+      taskId,
+      images: urls,
+      files: saved.map((d) => d.file),
+      downloadsFailed: downloadFailed,
+      quota: await quotaDelta(client, { kind: "tool", key: name, before }),
+    });
     return downloadFailed.length ? 7 : 0;
   }
   say(`${green}✓ ${tool.label}完成${taskId ? `  任务: ${taskId}` : ""}`);
@@ -927,6 +961,17 @@ async function cmdBatch(args) {
   const results = [];
   let cursor = 0;
   let stopped = false;
+  const startedAt = Date.now();
+
+  // 单行就地刷新「已处理 N/M」：长批次（几十张、每张几十秒）能看出还剩多少
+  const showBatchProgress = () => {
+    const finished = results.filter(Boolean);
+    const okCount = finished.filter((r) => r.ok).length;
+    const elapsed = (Date.now() - startedAt) / 1000;
+    const eta = finished.length >= 2 ? (elapsed / finished.length) * (inputs.length - finished.length) : null;
+    const tail = eta && eta >= 1 ? ` · 预计还需 ${Math.ceil(eta)}s` : "";
+    progress(`${tool.label} ${finished.length}/${inputs.length} · 成功 ${okCount} · 失败 ${finished.length - okCount}${tail}`);
+  };
 
   const worker = async () => {
     while (!stopped && cursor < inputs.length) {
@@ -950,10 +995,12 @@ async function cmdBatch(args) {
         const savedNames = out.saved.map((d) => path.basename(d.file)).join(", ");
         const line = `${okFlag ? green + "✓" : yellow + "!"}${reset} ${label} → ${savedNames || out.urls.length + " 张（未下载）"}`;
         args.flags.json ? log(line) : say(line);
+        showBatchProgress();
       } catch (err) {
         results[index] = { file, ok: false, error: err.message, code: err.code || null };
         const line = `${yellow}✗${reset} ${label} 失败：${err.message}`;
         args.flags.json ? log(line) : say(line);
+        showBatchProgress();
         if (isQuotaExhausted(err)) {
           stopped = true;
           const note = `${yellow}! 额度已用完，剩余任务跳过${reset}`;
@@ -972,14 +1019,26 @@ async function cmdBatch(args) {
   const downloadsFailed = done.flatMap((r) => r.downloadsFailed || []);
 
   if (args.flags.json) {
-    json({ tool: name, total: inputs.length, ok, failed, skipped, downloadsFailed, results: done });
+    json({
+      tool: name,
+      total: inputs.length,
+      ok,
+      failed,
+      skipped,
+      downloadsFailed,
+      results: done,
+      quota: await quotaDelta(client, { kind: "tool", key: name, before: quota }),
+    });
     if (failed || skipped) return 1;
     return downloadsFailed.length ? 7 : 0;
   }
 
+  clearProgress();
+  const totalSec = Math.round((Date.now() - startedAt) / 1000);
+  const took = totalSec >= 1 ? `  ${dim}耗时 ${totalSec}s${reset}` : "";
   say(
-    `\n${ok === inputs.length ? green : yellow}完成 ${ok}/${inputs.length}${reset}` +
-      `${failed ? `  ${yellow}失败 ${failed}${reset}` : ""}${skipped ? `  ${yellow}跳过 ${skipped}${reset}` : ""}`,
+    `完成 ${ok === inputs.length ? green : yellow}${ok}/${inputs.length}${reset}` +
+      `${failed ? `  ${yellow}失败 ${failed}${reset}` : ""}${skipped ? `  ${yellow}跳过 ${skipped}${reset}` : ""}${took}`,
   );
   for (const r of done.filter((x) => !x.ok)) say(`  ${dim}${r.file}${reset}`);
   if (ok) await quotaAfterRun(client, { kind: "tool", key: name, label: tool.label, before: quota });
@@ -1206,6 +1265,7 @@ async function cmdGenBatch(args) {
       skipped,
       downloadsFailed,
       results: done,
+      quota: await quotaDelta(client, { kind: "model", key: model.key, before: quota }),
     });
     if (failed || skipped) return 1;
     return downloadsFailed.length ? 7 : 0;
@@ -1377,6 +1437,7 @@ async function cmdGen(args) {
       files: downloaded.map((d) => d.file),
       failed: results.filter((r) => !r.ok).map((r) => ({ taskId: r.taskId, error: r.error })),
       downloadsFailed: downloadFailed,
+      quota: await quotaDelta(client, { kind: "model", key: model.key, before }),
     });
     return okCount === results.length && !downloadFailed.length ? 0 : 7;
   }
@@ -1521,6 +1582,7 @@ async function cmdSuite(args) {
       downloadsFailed: downloadFailed,
       prompts,
       sellingPoints,
+      quota: await quotaDelta(client, { kind: "design", key: "suite", before }),
     });
     return downloadFailed.length ? 7 : 0;
   }
@@ -1664,6 +1726,7 @@ async function cmdDetail(args) {
       downloadsFailed: downloadFailed,
       prompts,
       sellingPoints: selling,
+      quota: await quotaDelta(client, { kind: "design", key: "detail", before }),
     });
     return downloadFailed.length ? 7 : 0;
   }
