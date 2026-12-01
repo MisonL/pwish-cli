@@ -136,3 +136,15 @@ test("README 的「已实测」清单每行都带日期，且没有未来日期"
     }
   }
 });
+
+test("SKILL.md 明确标出「无成功样本」的能力，不让人误以为都能用", () => {
+  const start = skill.indexOf("## 0.0 哪些能力");
+  assert.ok(start > 0, "SKILL 应有「哪些能力真跑过」小节");
+  const section = skill.slice(start, skill.indexOf("## 0. 开工前检查", start));
+  // 这四项是真的没成功样本，必须点明，否则 agent 会向用户承诺
+  for (const name of ["suite", "detail"]) {
+    assert.ok(section.includes(`\`${name}\``), `应点名 ${name} 无成功样本`);
+  }
+  assert.match(section, /无成功样本/);
+  assert.match(section, /以这次运行结果为准/, "要告诉 agent 实测优先于文档");
+});

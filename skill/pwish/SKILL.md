@@ -8,6 +8,18 @@ description: 用 `pwish` 命令行工具调用佐糖（picwish.cn）的图片能
 本 skill 让你通过 `pwish` 命令行出电商图。生成能力来自 picwish 网页版同源接口，
 算粒/额度按账号走。免费额度出的图**通常带水印**（以站点显示为准，别拿文件名判断）。
 
+## 0.0 哪些能力「真跑过」（对用户承诺前先看）
+
+| 状态 | 能力 | 你怎么说 |
+|---|---|---|
+| 真跑通（2026-11-26 / 27 / 29） | `cutout` `upscale` `restore` `bg` `dewatermark` `erase` `colorize` `convert` `whitebg` `translate` `wrinkle` `mannequin` `flatlay` `expand`、`batch gen` | 可以直接做 |
+| 早期跑通、**未再复测** | `gen`（一句话生图） | 可以做，但别打包票「一定出好图」 |
+| **无成功样本** | `suite` `detail`（免费账号必失败）、`video` `shadow` `collage` `batch suite` | **不要承诺能出**，先说明需要会员/算粒 |
+| **仅本地验证** | `batch <工具>` 的线上批量 | 首次用先拿 2–3 张试，别一上来怼整个目录 |
+
+这些状态会随站点变化而失效。**如果你实际运行失败了，以这次运行结果为准，并如实告诉用户**，
+不要因为「文档说验证过」就去质疑用户的账号或反复重试。
+
 ## 0. 开工前检查（每次都做）
 
 ```bash
