@@ -91,9 +91,9 @@ async function startEmptyApi() {
   };
 }
 
-test("task 查不到 id 时退出码 1，且不会抛 ReferenceError", async () => {
+test("task 查不到合法 id 时退出码 1，且不会抛 ReferenceError", async () => {
   const api = await startEmptyApi();
-  const res = await runCLIAsync(["task", "definitely-not-an-id"], {
+  const res = await runCLIAsync(["task", "11111111-1111-4111-8111-111111111111"], {
     PWISH_TOKEN: "v2,10000001,482,0123456789abcdef0123456789abcdef",
     PWISH_API_BASE: api.base,
     PWISH_NO_AUTO_UPGRADE: "1",

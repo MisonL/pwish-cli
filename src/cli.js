@@ -1676,9 +1676,28 @@ async function cmdDetail(args) {
   return 0;
 }
 
+/**
+ * 站点上有两种 id 形态：任务/会话是 36 位 UUID，格式转换是纯数字（如 `785218`）。
+ * 传了截断 id（比如只复制了前 8 位）时，逐个接口试探要 2s 多、还会回「已过期」，
+ * 完全误导——这里先做一次格式检查，把「复制少了」和「真过期」分开。
+ */
+const ID_SHAPE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+)$/i;
+
+export function looksLikeTaskId(id) {
+  return ID_SHAPE.test(String(id || "").trim());
+}
+
 async function cmdTask(args) {
   const ids = args._.slice(1);
   if (!ids.length) throw new UserError("用法：pwish task <task_id> [...]");
+  const badShape = ids.filter((id) => !looksLikeTaskId(id));
+  if (badShape.length) {
+    throw new UserError(
+      `id 格式不像任务 id：${badShape.join(", ")}\n任务/会话 id 是 36 位 UUID，格式转换是纯数字；` +
+        "常见原因是复制时少了字符或把8位短码当成了完整 id",
+      "BAD_ID",
+    );
+  }
   const client = clientFromConfig(args.flags);
   const out = [];
   for (const id of ids) {

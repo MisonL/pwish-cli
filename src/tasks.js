@@ -334,11 +334,6 @@ export async function downloadImage(url, outDir, basename, fallbackExt = ".png",
 }
 
 /** 套图 / 详情图任务（tasks/login/suite/{id}），返回含 items 的原始 data。 */
-async function getSuiteTask(client, taskId) {
-  const res = await client.request(`tasks/login/suite/${taskId}`, { timeout: 60_000 });
-  return res.data;
-}
-
 /** 任务详情解析：先试对话式任务，再试套图/详情图，最后试会话。 */
 export async function resolveTask(client, id) {
   // 登录态失效与网络故障不是「这个 id 不存在」，必须原样抛出：
@@ -358,43 +353,65 @@ export async function resolveTask(client, id) {
   }
   try {
     // 单条消息接口：`pwish show` 给出的是 message_id，用这个才能查到
-    const res = await client.request(`tasks/login/image-messages/${id}`, { timeout: 30_000 });
+    const res = await client.request(`tasks/login/image-messages/${id}`, { timeout: 15_000, retries: 0 });
     const item = res.data;
     if (item && (item.message_id || item.task_id || item.answer)) return { kind: "image", item };
   } catch (err) {
     rethrowFatal(err); // 过期或不是消息 id
   }
-  try {
-    const item = await getSuiteTask(client, id);
-    if (item && (item.items || item.answer)) return { kind: "suite", item };
-  } catch (err) {
-    rethrowFatal(err); // 不是套图/详情图任务 id
+  // 「套图/详情图任务」与「会话 id」两类入口代价低，并行探一次；
+  // 全都没命中再去探工具接口（串行的话最坏 14 次请求，实测要 1.6–2s）。
+  // 注意：套图这一段不要写成串行 try——它就在下面这组并行里。
+  const [suiteRes, convRes] = await Promise.allSettled([
+    client.request(`tasks/login/suite/${id}`, { timeout: 15_000, retries: 0 }).then((r) => r.data),
+    client.request(`image/conversations/${id}`, { timeout: 15_000, retries: 0 }).then((r) => r.data),
+  ]);
+  if (suiteRes.status === "fulfilled" && suiteRes.value) return { kind: "suite", item: suiteRes.value };
+  if (suiteRes.status === "rejected") rethrowFatal(suiteRes.reason);
+  if (convRes.status === "fulfilled" && convRes.value) return { kind: "conversation", item: convRes.value };
+  if (convRes.status === "rejected") rethrowFatal(convRes.reason);
+
+  // 工具任务（抠图/放大/换背景…）不在对话消息表里，必须用各自的轮询接口反查；
+  // 否则 `pwish task <id>` 会把刚跑完的任务报成「已过期」。
+  // 多个工具共用一个接口（gem-image-edit 三个、scale 两个），先按接口去重。
+  const endpoints = [...new Set(Object.values(TOOL_TASK_ENDPOINTS))];
+  return findToolTask(client, id, endpoints);
+}
+
+/**
+ * 并发探工具接口，拿到第一个命中就返回。
+ *
+ * 串行试探最坏要 14 次请求（实测过期 id 耗时 1.6–2s、17 次 HTTP）；
+ * 并发后只受最慢那一个限制。请求都是只读 GET，并发安全。
+ */
+async function findToolTask(client, id, endpoints) {
+  const toolOf = new Map();
+  for (const [tool, ep] of Object.entries(TOOL_TASK_ENDPOINTS)) {
+    if (!toolOf.has(ep)) toolOf.set(ep, tool);
   }
-  // 工具任务（抠图/放大/换背景…）不在对话消息表里，
-  // 必须用各自的轮询接口反查；否则 `pwish task <id>` 会把刚跑完的任务报成「已过期」
-  const seen = new Set();
-  for (const [tool, endpoint] of Object.entries(TOOL_TASK_ENDPOINTS)) {
-    if (seen.has(endpoint)) continue; // 多个工具共用一个接口，只查一次
-    seen.add(endpoint);
-    try {
-      const res = await client.request(`${endpoint}/${id}`, { timeout: 20_000 });
-      const item = res.data;
-      // 服务端对未知 id 会回 state=15021 / error，别把占位对象当成真实任务
-      const state = Number(item?.state ?? item?.status ?? 0);
-      if (item && String(item.task_id || item.id || "") === String(id) && !(state < 0 || state === 15021)) {
-        return { kind: "tool", tool, item };
-      }
-    } catch (err) {
-      rethrowFatal(err); // 该接口不认这个 id，试下一个
-    }
-  }
-  try {
-    const conv = await getConversation(client, id);
-    if (conv) return { kind: "conversation", item: conv };
-  } catch (err) {
-    rethrowFatal(err); // 也不是会话 id
-  }
-  return null;
+  const attempts = endpoints.map((endpoint) =>
+    client
+      .request(`${endpoint}/${id}`, { timeout: 15_000, retries: 0 })
+      .then((res) => {
+        const item = res.data;
+        const state = Number(item?.state ?? item?.status ?? 0);
+        const isOurs = item && String(item.task_id || item.id || "") === String(id);
+        // 服务端对未知 id 会回 state=15021 / 负数，别把占位对象当成真实任务
+        if (isOurs && !(state < 0 || state === 15021)) return { kind: "tool", tool: toolOf.get(endpoint), item };
+        return null;
+      })
+      .catch((err) => {
+        // 登录失效/网络故障不能被当成「这个接口不认识」
+        const code = err?.code;
+        if (code === "UNAUTHORIZED" || code === "NETWORK_ERROR" || code === "TIMEOUT") return { fatal: err };
+        if (err?.status === 401 || err?.status === 403) return { fatal: err };
+        return null;
+      }),
+  );
+  const results = await Promise.all(attempts);
+  const fatal = results.find((r) => r && r.fatal);
+  if (fatal) throw fatal.fatal;
+  return results.find((r) => r && r.kind) || null;
 }
 
 

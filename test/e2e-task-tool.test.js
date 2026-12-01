@@ -93,3 +93,27 @@ test("所有 14 个工具都有反查接口；复用接口只查一次", async (
   assert.equal(found.kind, "tool");
   assert.equal(queried.filter((e) => e === "tasks/login/external/gem-image-edit").length, 1);
 });
+
+test("id 形态校验：UUID 与纯数字放行，截断短码拒绝", async () => {
+  const { looksLikeTaskId } = await import("../src/cli.js");
+  assert.equal(looksLikeTaskId("b402abf1"), false, "8 位短码不是完整 id");
+  assert.equal(looksLikeTaskId("97d3a0ba-0902-4164-bfaa-38c45c1c9101"), true);
+  assert.equal(looksLikeTaskId("785218"), true, "格式转换是纯数字 id");
+  assert.equal(looksLikeTaskId("yes"), false);
+});
+
+test("工具接口并发探测：不命中时也不会串行拖成十几秒", async (t) => {
+  t.after(() => resetFetch());
+  // 每个接口都假装慢 120ms；串行 12 个接口要 1.4s，并发应接近 120ms
+  const client = clientWith(async (url) => {
+    const p = new URL(String(url)).pathname;
+    await new Promise((r) => setTimeout(r, 120));
+    if (p.includes("image-messages")) return err(200, { status: 15021 });
+    return err(200, { status: 15002 });
+  });
+  const started = Date.now();
+  const found = await resolveTask(client, "11111111-1111-4111-8111-111111111111");
+  const elapsed = Date.now() - started;
+  assert.equal(found, null);
+  assert.ok(elapsed < 900, `并发探测应远快于串行，实际 ${elapsed}ms`);
+});
