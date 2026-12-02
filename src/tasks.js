@@ -329,10 +329,12 @@ export function writeFileUnique(file, buf) {
   const dir = path.dirname(file);
   const ext = path.extname(file);
   const stem = path.basename(file, ext);
-  // 临时名要不可预测且不跟随已有符号链接：
-  // 以前是 `.${stem}.${pid}.part`，同目录下有不怀好意的同名符号链接时，
-  // writeFileSync 会照着写进链接目标，破坏无关文件
-  const tmp = path.join(dir, `.${stem}.${process.pid}.${randomBytes(6).toString("hex")}.part`);
+  // 临时名用固定短前缀 + 随机后缀，不带 stem：
+  //  1) 不可预测，且 O_EXCL 打开 → 不会被同名符号链接骗去覆盖别的文件；
+  //  2) 不占文件名字节预算。之前拼 `.${stem}.${pid}.${rand}.part`，而 fitName
+  //     已经把 stem 裁到 240 字节，临时名再长出 20 多字节就会 ENAMETOOLONG
+  //     （CI 的 Node 24 上直接挂在这个用例上）
+  const tmp = path.join(dir, `.pwish-${process.pid}-${randomBytes(6).toString("hex")}.part`);
   const fd = fs.openSync(tmp, "wx", 0o600);
   try {
     fs.writeFileSync(fd, buf);

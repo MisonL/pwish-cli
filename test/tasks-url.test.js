@@ -217,3 +217,17 @@ test("并发同 basename 时每个人拿到的都是完整文件", async (t) => 
   }
   assert.ok(!fs.readdirSync(dir).some((f) => f.endsWith(".part")), "不该残留 .part");
 });
+
+test("writeFileUnique 在 240 字节超长名上也不超文件系统上限（临时名不能吃掉预算）", async () => {
+  const { writeFileUnique } = await import("../src/tasks.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-lim-"));
+  try {
+    // fitName 的上限是 240 字节，扩展名再加 4 字节；临时名若再拼 stem 就会 ENAMETOOLONG
+    const stem = "超".repeat(80);
+    const out = writeFileUnique(path.join(dir, stem + ".png"), Buffer.from("x"));
+    assert.ok(Buffer.byteLength(path.basename(out)) <= 255, `最终名 ${Buffer.byteLength(path.basename(out))} 字节`);
+    assert.deepEqual(fs.readdirSync(dir), [path.basename(out)], "临时文件必须清理干净");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

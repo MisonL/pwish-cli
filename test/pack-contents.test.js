@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 
 const ROOT = path.join(import.meta.dirname, "..");
@@ -13,6 +14,7 @@ function packFiles() {
     shell: process.platform === "win32",
   });
   const raw = res.stdout || "";
+  assert.ok(raw.trim(), `npm pack 没有输出（Windows 上经 shell 执行时常见）：${res.stderr || ""}`);
   const starts = [raw.indexOf("["), raw.indexOf("{")].filter((i) => i >= 0);
   const parsed = JSON.parse(raw.slice(Math.min(...starts)));
   const entry = (Array.isArray(parsed) ? parsed : Object.values(parsed)).find((v) => v && v.files);
@@ -45,6 +47,7 @@ test("包里的 .js 都能被解析（没有语法错误混进去）", async () 
   const files = packFiles().filter((f) => f.endsWith(".js"));
   assert.ok(files.length > 10, `包内 js 文件过少：${files.length}`);
   for (const f of files) {
-    await assert.doesNotReject(() => import(path.join(ROOT, f)), `${f} 无法作为模块加载`);
+    // Windows 的绝对路径（C:\\…）不能直接给 import()，必须转成 file URL
+    await assert.doesNotReject(() => import(pathToFileURL(path.join(ROOT, f)).href), `${f} 无法作为模块加载`);
   }
 });
