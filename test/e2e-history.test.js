@@ -36,7 +36,9 @@ function fakeHistory({ pages, total, failOnPage, failStatus = 500 }) {
   };
 }
 
-const conv = (n) => Array.from({ length: n }, (_, i) => ({ conversation_id: `c-${i}`, title: `t${i}` }));
+// 每页的 id 必须唯一：重复 id 会被翻页去重逻辑当成「服务端忽略了 page 参数」
+let convSeq = 0;
+const conv = (n) => Array.from({ length: n }, () => ({ conversation_id: `c-${(convSeq += 1)}`, title: "t" }));
 
 async function run(args) {
   let out = "";
@@ -60,6 +62,7 @@ async function run(args) {
 
 test("整页拉全后按服务端 total 停止，truncated 为 false", async (t) => {
   t.after(() => resetFetch());
+  convSeq = 0;
   setFetch(fakeHistory({ pages: { 1: conv(20), 2: conv(5) }, total: 25 }));
   const res = await run(["history", "--all", "--json"]);
   assert.equal(res.code, 0, res.out);
@@ -71,6 +74,7 @@ test("整页拉全后按服务端 total 停止，truncated 为 false", async (t)
 
 test("中途某页 5xx：已取到的条目保留，退出码 7", async (t) => {
   t.after(() => resetFetch());
+  convSeq = 0;
   setFetch(fakeHistory({ pages: { 1: conv(20), 2: conv(20) }, total: 100, failOnPage: 3 }));
   const res = await run(["history", "--all", "--json"]);
   assert.equal(res.code, 7, `部分成功应为 7，实际 ${res.code}\n${res.out}`);
@@ -94,4 +98,15 @@ test("登录失效不伪装成翻页失败", async (t) => {
   const res = await run(["history", "--all", "--json"]);
   assert.equal(res.code, 1, "401 应原样抛出，不能当成「部分成功」");
   assert.doesNotMatch(res.out, /"truncated": true/);
+});
+
+test("服务端忽略 page 参数（每页都回同一批）时不会重复追加，也不谎报完整", async (t) => {
+  t.after(() => resetFetch());
+  convSeq = 0;
+  const page = conv(5);
+  setFetch(fakeHistory({ pages: { 1: page, 2: page, 3: page }, total: 50 }));
+  const res = await run(["history", "--all", "--json"]);
+  const data = JSON.parse(res.out);
+  assert.equal(data.returned, 5, "同一批数据只能计一次");
+  assert.equal(data.truncated, true, "服务端说 50 条却只拿到 5 条，必须标记截断");
 });

@@ -125,3 +125,85 @@ test("用法与示例里出现的每个选项，都必须在 flags 里列出", a
   // 文档让人「用 pwish help <cmd> 看该命令支持的选项」，少列一个就等于藏起来
   assert.deepEqual(gaps, [], `这些选项只出现在用法里、没进选项表：${gaps.join("、")}`);
 });
+
+/**
+ * 用花括号配对切出每个顶层函数的完整函数体。
+ *
+ * 不能用「从函数头切到下一个 function」那种近似切法：中间夹着的箭头函数、
+ * 嵌套回调会让切片跨过多个命令，把别人的选项算到你头上。
+ */
+function functionBodies(src) {
+  const out = new Map();
+  const re = /^(?:export )?(?:async )?function (\w+)\(/gm;
+  let m;
+  while ((m = re.exec(src))) {
+    const open = src.indexOf("{", m.index);
+    let depth = 0;
+    let end = open;
+    for (let i = open; i < src.length; i += 1) {
+      if (src[i] === "{") depth += 1;
+      else if (src[i] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+    out.set(m[1], src.slice(m.index, end + 1));
+  }
+  return out;
+}
+
+function flagsUsedIn(body) {
+  const flags = new Set();
+  for (const m of body.matchAll(/args\.flags\["([a-z-]+)"\]/g)) flags.add(`--${m[1]}`);
+  for (const m of body.matchAll(/args\.flags\.([a-zA-Z]+)/g)) {
+    flags.add(`--${m[1].replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`);
+  }
+  return flags;
+}
+
+test("代码里认的每个选项，都要在 help <命令> 的选项表里出现", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const { COMMAND_CATALOG } = await import("../src/help.js");
+  const src = fs.readFileSync(path.join(import.meta.dirname, "../src/cli.js"), "utf8");
+  const bodies = functionBodies(src);
+  // 命令函数 → 目录键。新增命令时这里要跟着加，否则新命令的选项无人看守
+  const MAP = {
+    cmdLogin: "login",
+    cmdWhoami: "whoami",
+    cmdQuota: "quota",
+    cmdModels: "models",
+    cmdSkill: "skill",
+    cmdBatch: "batch",
+    cmdGen: "gen",
+    cmdSuite: "suite",
+    cmdDetail: "detail",
+    cmdTask: "task",
+    cmdHistory: "history",
+    cmdShow: "show",
+    cmdDownload: "download",
+    cmdQueue: "queue",
+  };
+  const GLOBAL = new Set(["--json", "--out", "-o", "--force", "--quiet", "--dry-run", "--timeout", "--no-download"]);
+  const gaps = [];
+  for (const [fn, cmd] of Object.entries(MAP)) {
+    const body = bodies.get(fn);
+    assert.ok(body, `找不到 ${fn}（函数改名了？同步更新 MAP）`);
+    assert.ok(COMMAND_CATALOG[cmd], `目录里没有 ${cmd}`);
+    const declared = new Set(GLOBAL);
+    for (const f of COMMAND_CATALOG[cmd].flags || []) {
+      for (const x of f.match(/--?[a-z][a-z-]*/g) || []) declared.add(x);
+    }
+    for (const f of flagsUsedIn(body)) {
+      if (GLOBAL.has(f) || declared.has(f)) continue;
+      // 单字母写法与长短写法视为同一开关：--s ≈ -s
+      if (f.length === 3 && declared.has(`-${f.slice(2)}`)) continue;
+      if (!f.startsWith("--") && declared.has(`--${f.slice(1)}`)) continue;
+      gaps.push(`${cmd} 的 ${f}`);
+    }
+  }
+  assert.deepEqual(gaps, [], `这些选项代码认、帮助不认：${gaps.join("、")}`);
+});

@@ -40,7 +40,7 @@ pwish suite -i ./mug.jpg --selling "白瓷马克杯 350ml" --scenes main,selling
 | **成本预估** | `--dry-run` 只报告计划与预计消耗，不上传、不建任务、不扣额度 |
 | **结果管理** | 任务查询、历史会话、队列状态、过期链接重下 |
 | **零依赖** | 只用 Node 内置模块，运行时依赖 0 个 |
-| **小体积** | npm 包约 139 kB（截图留在仓库不进包，CI 有体积上限守卫） |
+| **小体积** | npm 包约 141 kB（截图留在仓库不进包，CI 有体积上限守卫） |
 
 ## 安装
 
@@ -105,7 +105,7 @@ npm i -g pwish-cli@latest        # 手动升级
 ```bash
 npm run verify   # = check + format:check + test + pack:size（与 CI 四步一致）
 npm run check    # 自检：语法 / 未使用 import / 硬编码凭证 / 输出层规范
-npm test         # node --test，366 个用例
+npm test         # node --test，371 个用例
 npm run test:watch
 ```
 

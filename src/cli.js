@@ -677,7 +677,7 @@ function toolOptions(name, args, image) {
   }
   if (name === "translate") {
     // 语言在解析参数时就校验：以前要等上传完、建完任务才由服务端拒绝
-    for (const [flag, key] of [["from", "source"], ["to", "target"]]) {
+    for (const flag of ["from", "to"]) {
       const value = args.flags[flag];
       if (value === undefined || value === "") continue;
       const upper = String(value).trim().toUpperCase();
@@ -693,7 +693,7 @@ function toolOptions(name, args, image) {
       if (upper === "AUTO" && flag === "from") {
         throw new UserError("服务端不支持自动识别源语言，请按图片实际语种传 --from（如 CHS / ENG）", "BAD_LANG");
       }
-      opts[key] = upper;
+      // 只做校验：取值在下面 translate 分支赋给 opts.from/opts.to，由 translateImage 统一归一
     }
   }
   if (name === "bg") {
@@ -758,6 +758,9 @@ export function isRetryableDownloadError(err) {
   const status = Number(err?.status);
   if (!Number.isFinite(status)) return true; // 没状态码 = 网络层问题，值得重试
   if (status === 429) return true; // 限流等一会儿会好
+  // 408 Request Timeout / 425 Too Early 虽然是 4xx，但属于「暂时性」，
+  // 和 5xx 一样值得重试；按 4xx 一律不重试会把一次网络抖动直接变成失败
+  if (status === 408 || status === 425) return true;
   return !(status >= 400 && status < 500);
 }
 
@@ -834,6 +837,20 @@ async function cmdTool(name, args) {
   if (!tool) throw new UserError(`未知工具：${name}`, "UNKNOWN_TOOL");
 
   const imageList = [].concat(args.flags.image || []).filter(Boolean);
+  // 除 whitebg（要正好 2 张）外都是一图一任务：多给的输入以前会被静默忽略，
+  // 用户以为批量跑完了，实际只处理了第一张
+  if (name !== "whitebg") {
+    // args._[0] 是命令名，args._[1] 才是位置形式的图片；其余都算「多给的」
+    const positional = Math.max(0, args._.length - 1);
+    const total = imageList.length + positional;
+    if (total > 1) {
+      throw new UserError(
+        `${tool.label} 一次只处理一张图，但收到了 ${total} 张。\n` +
+          `批量请用：pwish batch ${name} <目录|文件...>`,
+        "BAD_INPUT_COUNT",
+      );
+    }
+  }
   const image = name === "whitebg" ? imageList[0] : imageList[0] || args._[1] || "";
   if (!image) {
     throw new UserError(
@@ -1077,10 +1094,13 @@ async function cmdBatch(args) {
         const out = await runToolOnce(client, name, file, args, { quiet: true });
         const downloadsFailed = out.downloadFailed || [];
         // 生成成功但一张都没落盘，不能算成功：用户脚本会以为文件拿到了
+        // 生成成功但一张都没落盘不算成功；部分落盘标 partial，别在汇总里算成整条完成
         const okFlag = downloadsFailed.length === 0 || out.saved.length > 0;
+        const partial = okFlag && downloadsFailed.length > 0;
         results[index] = {
           file,
           ok: okFlag,
+          partial,
           taskId: out.taskId,
           files: out.saved.map((d) => d.file),
           images: out.urls,
@@ -1091,8 +1111,15 @@ async function cmdBatch(args) {
         args.flags.json ? log(line) : say(line);
         showBatchProgress();
       } catch (err) {
-        results[index] = { file, ok: false, error: err.message, code: err.code || null };
-        const line = `${yellow}✗${reset} ${label} 失败：${err.message}`;
+        results[index] = {
+          file,
+          ok: false,
+          error: err.message,
+          code: err.code || null,
+          ...(err.taskIds?.length ? { taskIds: err.taskIds } : {}),
+        };
+        const idsHint = err.taskIds?.length ? `（已建任务 ${err.taskIds.join(", ")}，可用 pwish task 取回）` : "";
+        const line = `${yellow}✗${reset} ${label} 失败：${err.message}${idsHint}`;
         args.flags.json ? log(line) : say(line);
         showBatchProgress();
         if (isQuotaExhausted(err)) {
@@ -1317,21 +1344,37 @@ async function cmdGenBatch(args) {
         const downloadsFailed = out.downloadFailed || [];
         // 只在「未要求下载」时允许没有文件；要求下载却一张都没落盘，就是失败
         const wantsDownload = !args.flags["no-download"];
-        const okFlag = wantsDownload ? out.saved.length > 0 : out.saved.length > 0 || out.urls.length > 0;
+        const produced = wantsDownload ? out.saved.length > 0 : out.saved.length > 0 || out.urls.length > 0;
+        // 部分成功要如实标出来：-n 3 出 1 张、坏 2 张，不能整条记成 ✓，
+        // 否则批量汇总「完成 N/M」会把有缺失的那张算成好的
+        const partial = produced && (out.errors?.length > 0 || downloadsFailed.length > 0);
         results[index] = {
           file: image,
-          ok: okFlag,
+          ok: produced,
+          partial,
           urls: out.urls,
           files: out.saved.map((d) => d.file),
           errors: out.errors,
           downloadsFailed,
         };
         const savedNames = out.saved.map((d) => path.basename(d.file)).join(", ");
-        const line = `${green}✓${reset} ${label} → ${savedNames || `${out.urls.length} 张（未下载）`}`;
+        const mark = partial ? `${yellow}!${reset}` : `${green}✓${reset}`;
+        const partialNote = partial
+          ? `${yellow}（部分成功：${out.errors?.length || 0} 张失败、${downloadsFailed.length} 张未落盘）${reset}`
+          : "";
+        const line = `${mark} ${label} → ${savedNames || `${out.urls.length} 张（未下载）`}${partialNote}`;
         args.flags.json ? log(line) : say(line);
       } catch (err) {
-        results[index] = { file: image, ok: false, error: err.message, code: err.code || null };
-        const line = `${yellow}✗${reset} ${label} 失败：${err.message}`;
+        results[index] = {
+          file: image,
+          ok: false,
+          error: err.message,
+          code: err.code || null,
+          // 已建任务可能已经扣了额度：id 必须留在结果里，用户才能用 pwish task 取回
+          ...(err.taskIds?.length ? { taskIds: err.taskIds } : {}),
+        };
+        const idsHint = err.taskIds?.length ? `（已建任务 ${err.taskIds.join(", ")}，可用 pwish task 取回）` : "";
+        const line = `${yellow}✗${reset} ${label} 失败：${err.message}${idsHint}`;
         args.flags.json ? log(line) : say(line);
         if (isQuotaExhausted(err)) {
           stopped = true;
@@ -1527,7 +1570,9 @@ async function cmdGen(args) {
       for (const [i, img] of r.images.entries()) {
         const base = `${stamp}-${r.taskId.slice(0, 8)}${r.images.length > 1 ? `-${i + 1}` : ""}`;
         try {
-          downloaded.push(await downloadWithRetry(img.url, outDir, base, format === "jpeg" ? ".jpg" : ".png"));
+          const got = await downloadWithRetry(img.url, outDir, base, format === "jpeg" ? ".jpg" : ".png");
+          // 带上 taskId：下面 --json 要按完整 id 把文件对回任务
+          downloaded.push({ ...got, taskId: r.taskId });
         } catch (err) {
           downloadFailed.push({ url: img.url, taskId: r.taskId, error: err.message });
         }
@@ -1544,8 +1589,9 @@ async function cmdGen(args) {
       prompt,
       // 一个任务可能回多张图：按 taskId 前缀筛出的文件列表要按顺序一一对应，
       // 以前每个 img 都取 find() 的第一个 → 两张图指向同一个文件
+      // 按完整 taskId 归组：以前用前 8 位前缀匹配文件名，两个任务前缀相同就会互相串
       images: results.flatMap((r) => {
-        const mine = downloaded.filter((d) => d.file.includes(r.taskId.slice(0, 8)));
+        const mine = downloaded.filter((d) => d.taskId === r.taskId);
         return r.images.map((img, i) => ({ taskId: r.taskId, url: img.url, file: mine[i]?.file || null }));
       }),
       files: downloaded.map((d) => d.file),
@@ -1580,6 +1626,12 @@ async function cmdSuite(args) {
   if (!SUITE_SITES[site]) throw new UserError(`未知站点 ${site}，可用：${Object.keys(SUITE_SITES).join(", ")}`);
 
   const sceneList = (args.flags.scenes || "main,core,selling").split(",").map((s) => s.trim()).filter(Boolean);
+  if (!sceneList.length) {
+    throw new UserError(
+      `--scenes 没有解析出任何场景。可用：${Object.keys(SUITE_SCENES).join(" / ")}`,
+      "BAD_ENUM",
+    );
+  }
   const unknown = sceneList.filter((s) => !SUITE_SCENES[s]);
   if (unknown.length) {
     const available = Object.keys(SUITE_SCENES).map((k) => `${k}(${SUITE_SCENES[k]})`).join(", ");
@@ -1638,6 +1690,7 @@ async function cmdSuite(args) {
       lang: args.flags.lang,
       scenes: sceneList,
       size: ratio,
+      timeoutMs,
     });
     prompts = plan.prompts || {};
     if (!sellingPoints && plan.raw?.selling_points) sellingPoints = plan.raw.selling_points;
@@ -1690,7 +1743,9 @@ async function cmdSuite(args) {
 
   if (args.flags.json) {
     json({
-      ok: true,
+      // 有图没落盘就不能说 ok：脚本按 ok 判断会拿着不完整结果继续跑
+      ok: downloadFailed.length === 0,
+      partial: downloadFailed.length > 0,
       conversationId: out.conversationId,
       model: model.key,
       site,
@@ -1837,7 +1892,9 @@ async function cmdDetail(args) {
 
   if (args.flags.json) {
     json({
-      ok: true,
+      // 详情图同理：有模块没落盘时 ok 必须是 false
+      ok: downloadFailed.length === 0,
+      partial: downloadFailed.length > 0,
       conversationId: out.conversationId,
       model: model.key,
       site,
@@ -1935,6 +1992,7 @@ async function cmdHistory(args) {
   let truncated = false;
   let serverTotal = null; // 服务端给的总数，没有就是 null（不编造）
   let pageError = null; // 翻页中途失败：已取到的数据要保住，不能整批丢弃
+  const seenIds = new Set(); // 翻页去重：防服务端忽略 page 参数时同一批被反复追加
   if (args.flags.all) {
     // --all：翻页拉全量（最多 20 页，避免无限循环）
     for (let page = 1; page <= 20; page += 1) {
@@ -1952,15 +2010,29 @@ async function cmdHistory(args) {
         break;
       }
       const batch = data?.items || [];
-      items = items.concat(batch);
+      // 服务端忽略 page 参数时会一直回同一批：按 id 去重，且「这一页没有新条目」
+      // 直接当结束，否则 20 页上限会把同一批数据重复 20 次
+      const fresh = batch.filter((it) => {
+        const key = it.conversation_id || it.task_id || it.id;
+        if (!key) return true;
+        if (seenIds.has(key)) return false;
+        seenIds.add(key);
+        return true;
+      });
+      if (batch.length && !fresh.length) {
+        if (serverTotal !== null && items.length < serverTotal) truncated = true;
+        break;
+      }
+      items = items.concat(fresh);
       if (typeof data?.total === "number") serverTotal = data.total;
       // 服务端可能把 per_page 压到比请求值小（常见保护），此时只看 batch.length < perPage
       // 会在第一页就误判「没有更多」。优先用 total 判定，再退回「不满一页」。
       if (serverTotal !== null) {
         if (items.length >= serverTotal) break;
-      } else if (batch.length < perPage) {
-        break;
       }
+      // 不再用「不满一页就收工」判定结束：服务端限流时会把 per_page 压到比请求值小，
+      // 那一页看着不满，其实后面还有——一次静默丢几十条还报成功。
+      // 改为只有拿到空页才算真正结束（多花一个请求，换数据完整）。
       if (!batch.length) {
         // 服务端说还有 total 条、却回空页（分页参数失效/越界）：这不能当「拉完了」，
         // 否则一次丢几十条还报成功。标记截断，让调用方知道数据不完整。
@@ -2153,7 +2225,9 @@ async function cmdQueue(args) {
     say("排队中（按顺序）：");
     for (const [i, job] of queuedList.entries()) say(`  ${i + 1}.${describe(job).trimStart()}`);
   }
-  if (!running.length && !queued.length) say(`${dim}（当前没有运行中或排队的任务）${reset}`);
+  // running/queued 是数字，取 .length 永远是 undefined → 这句以前恒为真，
+  // 明明排着队也会说「当前没有运行中或排队的任务」
+  if (!running && !queued) say(`${dim}（当前没有运行中或排队的任务）${reset}`);
   return 0;
 }
 

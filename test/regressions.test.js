@@ -532,3 +532,35 @@ test("OSS object key 含 # / ? 时 URL 编码正确（否则签名对不上）",
   assert.equal(encodeOssKey("pub/a%20b.png"), "pub/a%20b.png");
   assert.equal(encodeOssKey("pub/中文.png"), "pub/%E4%B8%AD%E6%96%87.png");
 });
+
+test("单图工具收到多张输入时明确报错，不静默丢图", async () => {
+  const { main } = await import("../src/cli.js");
+  const { setSink } = await import("../src/output.js");
+  setSink(() => {});
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-multi-"));
+  const a = path.join(dir, "a.png");
+  const b = path.join(dir, "b.png");
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  fs.writeFileSync(a, png);
+  fs.writeFileSync(b, png);
+  try {
+    await assert.rejects(() => main(["cutout", "-i", a, "-i", b, "--dry-run"]), (err) => {
+      assert.equal(err.code, "BAD_INPUT_COUNT");
+      assert.match(err.message, /batch cutout/);
+      return true;
+    });
+    await assert.rejects(() => main(["cutout", a, b, "--dry-run"]), (err) => err.code === "BAD_INPUT_COUNT");
+  } finally {
+    setSink(null);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("下载重试把 408 / 425 当暂时性错误（4xx 一律不重试会让抖动直接变失败）", async () => {
+  const { isRetryableDownloadError } = await import("../src/cli.js");
+  assert.equal(isRetryableDownloadError({ status: 408 }), true);
+  assert.equal(isRetryableDownloadError({ status: 425 }), true);
+  assert.equal(isRetryableDownloadError({ status: 404 }), false);
+  assert.equal(isRetryableDownloadError({ status: 403 }), false);
+  assert.equal(isRetryableDownloadError({ status: 503 }), true);
+});

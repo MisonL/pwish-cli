@@ -187,3 +187,15 @@ test("-n 3 时第 2 张创建失败：第 1 张仍然等待并下载（已扣额
   assert.match(res.stderr, /创建失败/, "要告诉用户第几张没建成");
   assert.match(res.stderr, /已创建|继续等待/, "要说明已创建的任务仍在跑");
 });
+
+test("批量生图的失败记录里带着已建任务 id（源码形状守卫）", async () => {
+  // 已建任务=已扣额度，id 丢了用户只能重跑（二次扣费）。
+  // 这条不跑网络，只确保 catch 分支没有把 err.taskIds 又漏掉——
+  // 这类「静默丢字段」不会抛错，只有断言源码形状能盯住。
+  const src = fs.readFileSync(new URL("../src/cli.js", import.meta.url), "utf8");
+  const catches = [...src.matchAll(/\} catch \(err\) \{\n\s+results\[index\] = \{[\s\S]{0,400}?\n\s+\};/g)];
+  assert.ok(catches.length >= 2, `应能找到批量 gen/工具的 catch 块（实际 ${catches.length}）`);
+  for (const [block] of catches) {
+    assert.match(block, /taskIds/, "失败记录必须带上已建任务 id");
+  }
+});

@@ -5,7 +5,10 @@ import { pollTask, createConversation, imagesOf } from "./tasks.js";
  * 套图第一步：让 AI 根据商品图 + 卖点，为每个场景写提示词。
  * POST tasks/login/suite/prompt → { data.task_id } → GET tasks/login/suite/prompt/{task_id}
  */
-export async function planSuitePrompts(client, { resourceIds, sellingPoints, site = "amazon", country, lang, scenes, size = "1:1" }) {
+export async function planSuitePrompts(
+  client,
+  { resourceIds, sellingPoints, site = "amazon", country, lang, scenes, size = "1:1", timeoutMs = 300_000 },
+) {
   const siteInfo = SUITE_SITES[site] || SUITE_SITES.amazon;
   const body = {
     from: "suite-prompt",
@@ -17,13 +20,15 @@ export async function planSuitePrompts(client, { resourceIds, sellingPoints, sit
     size,
     source_resource_ids: resourceIds,
   };
-  const res = await client.request("tasks/login/suite/prompt", { method: "POST", body, timeout: 90_000 });
+  // 请求本身给个较短上限；整体等待以调用方的 --timeout 为准
+  const requestTimeout = Math.min(90_000, timeoutMs);
+  const res = await client.request("tasks/login/suite/prompt", { method: "POST", body, timeout: requestTimeout });
   const taskId = res.data?.task_id;
   if (!taskId) throw new Error("AI 写卖点失败：接口未返回 task_id");
   const data = await pollTask(async () => {
     const r = await client.request(`tasks/login/suite/prompt/${taskId}`, { timeout: 60_000 });
     return r.data;
-  }, { timeoutMs: 300_000, intervalMs: 2500 });
+  }, { timeoutMs, intervalMs: 2500 });
   return { taskId, prompts: data.prompts || {}, raw: data };
 }
 
