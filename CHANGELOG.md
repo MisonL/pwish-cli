@@ -8,6 +8,34 @@
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-02
+
+codex 静态审查（api / upload / models / help）＋ 文档/帮助一致性。
+
+### Fixed — codex 审出（均已核实并做变异验证）
+
+- **响应体 2MB 上限是假门禁**：先 `await res.text()` 再判长度 —— 整包早就进内存了，
+  网关回个几百 MB 的错误页照样能顶爆进程；而且 `text.length` 数的是 UTF-16 码元不是字节。
+  改为按流边读边数，超限立刻 `cancel()` 剩余数据
+- **非 JSON 的 429 丢失 `Retry-After`**：网关限流常回 HTML，JSON 解析失败会在读响应头之前抛错，
+  于是重试只能按默认 400ms 在限流窗口里再补一枪。现在所有错误路径都带上 `retryAfter`
+- **OSS object key 未编码就拼进 URL**：key 含 `#` 会被当 fragment、`?` 会被当查询串，
+  实际请求路径与签名覆盖的资源不一致 → `SignatureDoesNotMatch`，重试无效。
+  改由 URL 的 pathname 编码（保住 key 里已有的 `%xx`，不二次编码）
+- **自己抛的 `ApiError` 被重新包装成 `NETWORK_ERROR`**：「响应体过大」被改写成网络故障后，
+  上层就分不清该不该重试
+
+### Fixed — 帮助/文档一致性
+
+- **`pwish help <命令>` 少列选项**：`suite` / `detail` 的 `-i` `--selling` `--scenes`、
+  `gen` 的 `--format`、`batch gen` 的 `--prompt` 只出现在「用法」行里，选项表没有。
+  文档写的是「用 `pwish help <cmd>` 看该命令支持的选项」——少列一个等于藏起来。
+  新增门禁：`usage` 与 `examples` 里出现的每个选项都必须在 `flags` 里登记
+
+### Tests
+
+- 362 → **366**
+
 ## [0.31.2] - 2026-12-02
 
 最后一轮清扫：没有功能缺口，只剩两处健壮性与测试效率。

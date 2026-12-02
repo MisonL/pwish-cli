@@ -81,6 +81,7 @@ export const COMMAND_CATALOG = {
       "-n 一次出几张，1–10（默认 1）",
       "--mode economy|stable（默认 economy）",
       "-i/--image 参考图，可重复",
+      "--format png|jpeg（输出格式，默认 png）",
       "--timeout 等待上限秒数（默认 300）",
     ],
     examples: ['pwish gen "白底商品图，柔和影棚光" -i ./mug.jpg -m gemini-3 -r 1:1 -s 2K'],
@@ -91,7 +92,13 @@ export const COMMAND_CATALOG = {
     needsLogin: true,
     cost: "按算粒计费",
     usage: "pwish suite -i ./product.jpg [--selling \"产品名+卖点\"] [--site amazon] [--scenes main,core,selling,material,person]",
-    flags: ["--scenes 套图场景，逗号分隔", "--site 目标站点（默认 amazon）", "-m 模型 --size --ratio -o"],
+    flags: [
+      "-i/--image 商品图（必填）",
+      '--selling "产品名+卖点"（套图全程按它写文案）',
+      "--scenes 套图场景，逗号分隔",
+      "--site 目标站点（默认 amazon）",
+      "-m 模型 --size --ratio -o",
+    ],
     examples: ['pwish suite -i ./product.jpg --selling "简约保温杯 500ml"'],
   },
   detail: {
@@ -101,6 +108,9 @@ export const COMMAND_CATALOG = {
     cost: "按算粒计费",
     usage: 'pwish detail -i ./product.jpg --selling "产品名+卖点" [--scenes poster,highlights,feature,detail]',
     flags: [
+      "-i/--image 商品图（必填）",
+      '--selling "产品名+卖点"（详情页文案的事实来源）',
+      "--scenes 要哪几个模块，逗号分隔（默认全部）",
       "场景：poster 海报 / highlights 亮点 / feature 卖点 / detail 细节 / lifestyle 生活 / scenes 多场景 / dimensions 尺寸",
       "-m 模型 --size --ratio --mode -o",
     ],
@@ -111,7 +121,12 @@ export const COMMAND_CATALOG = {
     summary: "对一个目录批量跑同一个工具",
     needsLogin: true,
     usage: "pwish batch <工具|gen> <目录|文件...> [--concurrency 1-4] [--prompt-file p.txt]",
-    flags: ["--concurrency 并发（默认 1，最多 4）", "--prompt-file 批量生图时按行对应提示词"],
+    flags: [
+      "--concurrency 并发（默认 1，最多 4）",
+      "--prompt-file 批量生图时按行对应提示词",
+      "--prompt 批量生图时所有图共用一句提示词",
+      "-m 模型 --size --ratio --mode --format -o（batch gen）",
+    ],
     examples: ["pwish batch cutout ./photos -o out/cut", 'pwish batch gen ./photos --prompt "白底商品图"'],
   },
   task: {
@@ -142,6 +157,7 @@ export const COMMAND_CATALOG = {
     needsLogin: true,
     implemented: false,
     usage: "pwish video <图片> [--prompt 描述]",
+    flags: ["--prompt 视频描述"],
   },
   shadow: {
     group: "planned",
@@ -149,6 +165,7 @@ export const COMMAND_CATALOG = {
     needsLogin: true,
     implemented: false,
     usage: "pwish shadow <图片> --color '#000000'",
+    flags: ["--color 阴影颜色（#RRGGBB）"],
   },
   collage: {
     group: "planned",
@@ -156,6 +173,7 @@ export const COMMAND_CATALOG = {
     needsLogin: true,
     implemented: false,
     usage: "pwish collage <图片...> [--layout ...]",
+    flags: ["--layout 拼图布局"],
   },
 };
 

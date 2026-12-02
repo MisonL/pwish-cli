@@ -41,6 +41,20 @@ export function ossV1Signature({ verb, contentMd5 = "", mime, date, ossHeaders, 
 const uploadMemo = new Map();
 const UPLOAD_MEMO_LIMIT = 200; // 批量跑上千张图时，避免缓存无限增长
 
+
+/**
+ * 把 OSS object key 变成可放进 URL 的形式。
+ *
+ * key 里出现 `#` 会被当 fragment、`?` 会被当查询串、空格会让 URL 非法，
+ * 于是实际请求路径和签名覆盖的资源不一致 → SignatureDoesNotMatch，重试也没用。
+ * 交给 URL 的 pathname 做编码，顺带保住 key 里已有的 %xx（不会二次编码）。
+ */
+export function encodeOssKey(key) {
+  const u = new URL("https://placeholder/");
+  u.pathname = `/${key}`;
+  return u.pathname.replace(/^\//, "");
+}
+
 export async function uploadFile(client, file, prefix = "pub/tasks/input/llm_chats") {
   const abs = path.resolve(file);
   const stat = fs.statSync(abs);
@@ -100,12 +114,14 @@ async function performUpload(client, abs, prefix) {
     throw new Error(`上传授权返回了意外的 OSS endpoint：${endpoint.slice(0, 80)}`);
   }
   const host = `${bucket}.${endpoint}`;
-  const uploadUrl = `https://${host}/${key}`;
+  // key 直接拼进 URL 会出事：`#` 之后被当成 fragment、`?` 之后被当成查询串，
+  // 实际请求路径就和签名用的 key 不一致 → SignatureDoesNotMatch，且重试无效。
+  // 用 pathname 赋值让 URL 自己编码（同时保留 key 里已有的 %xx，不会二次编码）。
   let parsedUrl;
   try {
-    parsedUrl = new URL(uploadUrl);
+    parsedUrl = new URL(`https://${host}/${encodeOssKey(key)}`);
   } catch {
-    throw new Error(`上传地址不合法：${uploadUrl.slice(0, 120)}`);
+    throw new Error(`上传地址不合法：${host}/${key.slice(0, 100)}`);
   }
   if (parsedUrl.origin !== `https://${host}`) {
     throw new Error(`上传地址被改写到意外的主机：${parsedUrl.origin}`);
@@ -141,7 +157,7 @@ async function performUpload(client, abs, prefix) {
   // 同 key、同签名、同 x-oss-date → PUT 天然幂等，网络抖动重试是安全的。
   // 之前一次 ECONNRESET 就让整批上传（已经拿到 STS 的那批）报废。
   const putOnce = async () => {
-    const res = await netFetch(uploadUrl, {
+    const res = await netFetch(parsedUrl.toString(), {
       signal: AbortSignal.timeout(180_000), // 大图上传可能慢，但必须有上限
       method: "PUT",
       headers: {

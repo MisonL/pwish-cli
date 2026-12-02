@@ -107,3 +107,21 @@ test("单命令帮助的 flags 与参数解析器认识的一致（不能写了�
     }
   }
 });
+
+test("用法与示例里出现的每个选项，都必须在 flags 里列出", async () => {
+  const { COMMAND_CATALOG } = await import("../src/help.js");
+  // 全局选项任何命令都能用，不必逐个重复
+  const GLOBAL = new Set(["--json", "--out", "-o", "--force", "--quiet", "--dry-run", "--timeout", "--no-download"]);
+  const gaps = [];
+  for (const [name, c] of Object.entries(COMMAND_CATALOG)) {
+    const declared = new Set(GLOBAL);
+    for (const f of c.flags || []) for (const x of f.match(/--?[a-z][a-z-]*/g) || []) declared.add(x);
+    const mentioned = new Set();
+    for (const src of [c.usage || "", ...(c.examples || [])]) {
+      for (const m of src.matchAll(/--?[a-z][a-z-]*/g)) mentioned.add(m[0]);
+    }
+    for (const f of mentioned) if (!declared.has(f)) gaps.push(`${name} 的 ${f}`);
+  }
+  // 文档让人「用 pwish help <cmd> 看该命令支持的选项」，少列一个就等于藏起来
+  assert.deepEqual(gaps, [], `这些选项只出现在用法里、没进选项表：${gaps.join("、")}`);
+});

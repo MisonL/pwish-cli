@@ -472,3 +472,63 @@ test("并行后 token 无效仍优先报 3（不能返回一份假额度）", as
     resetFetch();
   }
 });
+
+test("响应体上限是「边读边数」：超大响应不会先整包进内存", async (t) => {
+  const client = createClient({ token: TOKEN, base: "http://127.0.0.1:1/api" });
+  let pulled = 0;
+  const chunks = Array.from({ length: 40 }, () => new Uint8Array(256 * 1024)); // 共 10MB
+  setFetch(async () => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => null }, // 故意不给 content-length
+    body: {
+      getReader() {
+        let i = 0;
+        return {
+          read: async () => {
+            if (i >= chunks.length) return { done: true };
+            pulled += chunks[i].byteLength;
+            return { done: false, value: chunks[i++] };
+          },
+          cancel: async () => {
+            pulled = -1; // 标记已主动放弃
+          },
+        };
+      },
+    },
+  }));
+  t.after(() => resetFetch());
+  await assert.rejects(
+    () => client.request("image/conversations"),
+    (err) => err.code === "BAD_RESPONSE" && /响应体过大/.test(err.message),
+  );
+  assert.equal(pulled, -1, "超限后必须 cancel 掉剩余的流，不能继续往里灌");
+});
+
+test("限流响应是 HTML 时也要带回 Retry-After（否则会在窗口内再补一枪）", async (t) => {
+  const client = createClient({ token: TOKEN, base: "http://127.0.0.1:1/api" });
+  setFetch(async () => ({
+    ok: false,
+    status: 429,
+    headers: { get: (k) => (k === "retry-after" ? "12" : null) },
+    text: async () => "<html>Too Many Requests</html>",
+  }));
+  t.after(() => resetFetch());
+  await assert.rejects(
+    () => client.request("image/conversations"),
+    (err) => {
+      assert.equal(err.retryAfter, "12", "非 JSON 的 429 也要带 Retry-After");
+      return true;
+    },
+  );
+});
+
+test("OSS object key 含 # / ? 时 URL 编码正确（否则签名对不上）", async () => {
+  const { encodeOssKey } = await import("../src/upload.js");
+  assert.equal(encodeOssKey("pub/a#b.png"), "pub/a%23b.png");
+  assert.equal(encodeOssKey("pub/a?b.png"), "pub/a%3Fb.png");
+  assert.equal(encodeOssKey("pub/a b.png"), "pub/a%20b.png");
+  // 已经是转义形式的不再二次编码
+  assert.equal(encodeOssKey("pub/a%20b.png"), "pub/a%20b.png");
+  assert.equal(encodeOssKey("pub/中文.png"), "pub/%E4%B8%AD%E6%96%87.png");
+});

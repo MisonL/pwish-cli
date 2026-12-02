@@ -7,22 +7,46 @@ import { log } from "./output.js";
 /** 响应体上限：正常业务体几十 KB，2MB 已经远超需要。 */
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
-/** 读文本但不超过 maxBytes；超了就只留前 200 字符用于报错。 */
+/**
+ * 读文本但不超过 maxBytes。
+ *
+ * 关键在「边读边数」：先 `await res.text()` 再判断长度是假的门禁——
+ * 那样整个响应体已经进了内存，网关回一个几百 MB 的错误页照样能把进程撑爆。
+ * 这里按流读数，超限立刻 cancel 并抛错。
+ *
+ * 拿不到 body 流时（单测的假响应）退回 `.text()`，此时按字节数复核。
+ */
 async function readTextCapped(res, maxBytes) {
+  const tooBig = (bytes) =>
+    new ApiError(`响应体过大（${Math.round(bytes / 1024)}KB，上限 ${Math.round(maxBytes / 1024)}KB），已停止读取`, {
+      status: res.status,
+      code: "BAD_RESPONSE",
+    });
+
   const declared = Number(res.headers?.get?.("content-length"));
-  if (Number.isFinite(declared) && declared > maxBytes) {
-    throw new ApiError(`响应体过大（${Math.round(declared / 1024)}KB），已拒绝读取`, {
-      status: res.status,
-      code: "BAD_RESPONSE",
-    });
+  if (Number.isFinite(declared) && declared > maxBytes) throw tooBig(declared);
+
+  if (res.body?.getReader) {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        // 主动放弃剩余数据，别让连接继续往里灌
+        await reader.cancel().catch(() => {});
+        throw tooBig(total);
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks).toString("utf8");
   }
+
   const text = await res.text();
-  if (text.length > maxBytes) {
-    throw new ApiError(`响应体过大（${Math.round(text.length / 1024)}KB），已拒绝解析`, {
-      status: res.status,
-      code: "BAD_RESPONSE",
-    });
-  }
+  const bytes = Buffer.byteLength(text, "utf8");
+  if (bytes > maxBytes) throw tooBig(bytes);
   return text;
 }
 
@@ -149,6 +173,9 @@ export function createClient(overrides = {}) {
       // 同时加大小上限：网关/代理偶发回超大 HTML 错误页，整包进内存会顶爆内存
       text = await readTextCapped(res, MAX_BODY_BYTES);
     } catch (err) {
+      // 自己抛的 ApiError 不能被当成网络故障重新包装：
+      // 「响应体过大」被改写成 NETWORK_ERROR 之后，上层就分不清该不该重试了
+      if (err instanceof ApiError) throw err;
       const timedOut = err.name === "AbortError";
       throw new ApiError(
         timedOut ? `请求超时：${path}` : `网络请求失败：${err.message}`,
@@ -157,21 +184,32 @@ export function createClient(overrides = {}) {
     } finally {
       clearTimeout(timer);
     }
+    // 429 的 Retry-After 必须跟着错误一起出去：网关限流时回的常是 HTML/纯文本，
+    // 一旦在这里提前抛错就丢了响应头，重试只能在限流窗口里按默认 400ms 再补一枪
+    const withRetryHint = (err) => {
+      const after = res.headers?.get?.("retry-after");
+      if (after) err.retryAfter = after;
+      return err;
+    };
     let json;
     try {
       json = JSON.parse(text);
     } catch {
-      throw new ApiError(`响应不是 JSON（HTTP ${res.status}）：${text.slice(0, 200)}`, {
-        status: res.status,
-        code: "BAD_RESPONSE",
-      });
+      throw withRetryHint(
+        new ApiError(`响应不是 JSON（HTTP ${res.status}）：${text.slice(0, 200)}`, {
+          status: res.status,
+          code: "BAD_RESPONSE",
+        }),
+      );
     }
     // 字面量 null / 数组 / 标量都不是合法业务体，提前拦下，避免后续 json.status 抛 TypeError
     if (!json || typeof json !== "object" || Array.isArray(json)) {
-      throw new ApiError(`响应格式异常（HTTP ${res.status}）：${String(text).slice(0, 120)}`, {
-        status: res.status,
-        code: "BAD_RESPONSE",
-      });
+      throw withRetryHint(
+        new ApiError(`响应格式异常（HTTP ${res.status}）：${String(text).slice(0, 120)}`, {
+          status: res.status,
+          code: "BAD_RESPONSE",
+        }),
+      );
     }
 
     // HTTP 层失败不能被 body 里的 status:200 掩盖（例如网关回 401 带业务体）。
@@ -185,9 +223,7 @@ export function createClient(overrides = {}) {
       const { message, code } = describeApiError(status, json);
       const err = new ApiError(message, { status: res.status, code, payload: json });
       // 429 的 Retry-After 要带到重试逻辑里，否则会在限流窗口内再补一枪
-      const after = res.headers?.get?.("retry-after");
-      if (after) err.retryAfter = after;
-      throw err;
+      throw withRetryHint(err);
     }
     return json;
   }
