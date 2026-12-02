@@ -49,6 +49,7 @@ const API_ERRORS = {
   15558: ["FREE_PREVIEW_LIMIT_EXCEEDED", "免费预览次数已用完（升级会员后可继续）"],
   15500: ["TASK_NOT_FOUND", "任务不存在"],
   15021: ["TASK_EXPIRED", "任务已过期（超过 1 小时）"],
+  15028: ["SERVER_ERROR", "服务端处理失败（站点侧错误，重试通常无效；稍后再试或改用其他工具）"],
   401: ["UNAUTHORIZED", "登录态失效，请重新执行 `pwish login`"],
   // 这两个是实测遇到过的：-7 出现于上传非图片/过小文件，-1 是泛化的 task failed
   "-7": ["INVALID_IMAGE_FILE", "图片文件不可用（太小或不是有效图片），换一张 ≥100KB 的 JPEG/PNG"],
@@ -173,8 +174,12 @@ export function createClient(overrides = {}) {
       });
     }
 
-    // HTTP 层失败不能被 body 里的 status:200 掩盖（例如网关回 401 带业务体）
-    const status = res.status >= 400 ? res.status : Number(json.status ?? res.status);
+    // HTTP 层失败不能被 body 里的 status:200 掩盖（例如网关回 401 带业务体）。
+    // 但业务码要能被认出来：站点对「服务端处理失败」回的是 HTTP 400 + body.status=15028，
+    // 只看 HTTP 码就会丢掉 15028 的专属提示，退化成「接口返回 400：server is error」。
+    const bizStatus = Number(json.status);
+    const knownBiz = Number.isFinite(bizStatus) && API_ERRORS[String(bizStatus)];
+    const status = res.status >= 400 ? (knownBiz ? bizStatus : res.status) : bizStatus || res.status;
     const okStatus = Number.isFinite(status) && status >= 200 && status < 300;
     if (!okStatus) {
       const { message, code } = describeApiError(status, json);

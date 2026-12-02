@@ -59,9 +59,11 @@ const TOOL_FIELDS = {
   upscale: { total: "scale_login_num", used: "scale_used_free_num" },
   restore: { remain: "scale_pro_gift" },
   whitebg: { remain: "product_restore" },
-  // 实测：`image_expand_num` 为 0 时扩展**仍然成功**（计数不参与放行），
-  // 所以这个字段只用于展示，不能用它拦截
-  expand: { remain: "image_expand_num", noBlock: true, free: true },
+  // 2026-12-02 复测：图像扩展返回 15546 CREDIT_NOT_ENOUGH「use count exceed」，
+  // 也就是说它走**算粒**，`image_expand_num` 这个计数并不放行。
+  // 早先「0 次也能扩展」的结论已经失效，不能再标 free（否则 --dry-run 会说「预计消耗 0 次」，
+  // 免费账号照着跑必然失败）。这里保留 noBlock 只用于展示，实际由服务端判。
+  expand: { remain: "image_expand_num", noBlock: true },
   bg: { remain: "background_free_num" },
   // 实测连跑 3 次，计数完全不动 → 不消耗免费次数
   dewatermark: { remain: "watermark_image_free_num", free: true },
@@ -130,7 +132,9 @@ export function summarizeQuota(data = {}) {
     membership: {
       // 接口把布尔位当字符串给（"0"/"1"），Boolean("0") 会是 true，必须按数值判断
       isVip: toFlag(data.vip) || toFlag(vipQuota.is_vip),
-      licenseType: vipDetail.license_type || (data.vip ? "vip" : "free"),
+      // 不能用 data.vip 的真值判断：接口把布尔当字符串给，"0" 是真值，
+      // 会得到 isVip:false 却 licenseType:"vip" 的自相矛盾结果
+      licenseType: vipDetail.license_type || (toFlag(data.vip) || toFlag(vipQuota.is_vip) ? "vip" : "free"),
       expiredAt: vipDetail.expired_at && vipDetail.expired_at > 1 ? vipDetail.expired_at : null,
       remainedSeconds: vipDetail.remained_seconds || 0,
     },

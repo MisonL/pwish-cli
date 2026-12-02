@@ -40,7 +40,7 @@ pwish suite -i ./mug.jpg --selling "白瓷马克杯 350ml" --scenes main,selling
 | **成本预估** | `--dry-run` 只报告计划与预计消耗，不上传、不建任务、不扣额度 |
 | **结果管理** | 任务查询、历史会话、队列状态、过期链接重下 |
 | **零依赖** | 只用 Node 内置模块，运行时依赖 0 个 |
-| **小体积** | npm 包约 152 kB（截图留在仓库不进包，CI 有体积上限守卫） |
+| **小体积** | npm 包约 136 kB（截图留在仓库不进包，CI 有体积上限守卫） |
 
 ## 安装
 
@@ -95,7 +95,7 @@ npm i -g pwish-cli@latest        # 手动升级
 - 升级子进程拿不到 `PWISH_*` 环境变量（凭据不会交给「从网络装包并执行安装脚本」的进程）
 - 离线 / registry 不可用 / 超时一律**静默忽略**，不影响命令本身，1 小时后重试
 - 检查与安装都在命令**跑完之后**进行，不拖慢命令本身；stdout 不会被提示污染。
-  代价是每 24 小时第一次运行会为「查一次版本」多等约 0.3–3 秒（超时上限 3s），`--version`/`help` 等纯本地命令会跳过
+  代价是每 24 小时第一次运行会为「查一次版本」多等约 0.3–1.5 秒（超时上限 1.5s），`--version`/`help` 等纯本地命令会跳过
 - `--version` / `help` / `models` / `skill` / `logout` 这类瞬时命令跳过检查（不为查版本多等一次网络）
 - `CI=true` 或 `PWISH_NO_AUTO_UPGRADE=1` 时完全跳过
 - Windows 下用 `npm.cmd` 后台安装（不会弹控制台窗口），缓存目录与配置目录一致（`%USERPROFILE%\.config\pwish`）
@@ -105,7 +105,7 @@ npm i -g pwish-cli@latest        # 手动升级
 ```bash
 npm run verify   # = check + format:check + test + pack:size（与 CI 四步一致）
 npm run check    # 自检：语法 / 未使用 import / 硬编码凭证 / 输出层规范
-npm test         # node --test，333 个用例
+npm test         # node --test，360 个用例
 npm run test:watch
 ```
 
@@ -120,6 +120,9 @@ OAuth 形态的一次性授权码、同源/Host 防护、跨进程原子落盘�
 | 文件 | 职责 |
 |---|---|
 | `src/api.js` | 同源接口客户端（Bearer、错误码映射、超时） |
+| `src/errors.js` | 错误码总表（`--json` 的 `error.code` 契约，测试强制与源码同步） |
+| `src/registry.js` | 图片工具注册表（`run` 函数 + 输出扩展名） |
+| `src/help.js` | 命令目录、按命令帮助、`help --json` 载荷 |
 | `src/upload.js` | OSS STS 上传（V1 签名 + `x-oss-callback` 换 resource_id） |
 | `src/tasks.js` | 建会话 / 建任务 / 批量轮询 / 下载 / 历史 / 队列 |
 | `src/suite.js` | 电商套图两步流程（AI 写提示词 → 批量出图） |
@@ -209,7 +212,8 @@ CLI 对会员、算粒、免费额度的处理是「先看再跑、跑完回读�
   格式转换，共 14 项）。
   抠图/变清晰的「剩余」按 `登录赠送总额 - 已用` 计算（`segmentation_login_num` 是常量，
   真实消耗在 `segmentation_used_free_num`）——直接用总额当剩余会永远显示满额、永远拦不住。
-  格式转换 / 去水印 / 图像扩展实测**不扣次数**，表里会标注「实测不扣次数」。
+  格式转换 / 去水印实测**不扣次数**，表里会标注「实测不扣次数」。
+  图像扩展**不是**这类：2026-12-02 复测它按算粒计费（`15546 use count exceed`）。
 - **生成前预检**：`gen` / `suite` / 各图片工具在提交前查一次额度。目标额度为 0 时直接拦下并给出可选项，
   例如 `模型 gemini-3：免费次数已用完，可换用还有额度的模型：nano-banana-pro(1)`（只推荐 CLI 真正支持的模型）。
 - **跑完回读**：任务结束会打印一行额度，并说明本次到底有没有扣：
@@ -223,7 +227,7 @@ CLI 对会员、算粒、免费额度的处理是「先看再跑、跑完回读�
 在表里显示为 `—`。
 
 `pwish batch` 会在开跑前用当前工具的剩余额度做一次校验：待处理张数超过剩余次数时直接拦下，
-避免跑到一半才发现额度不够；**不扣次数的工具（格式转换/去水印/扩图）不参与这道校验**。
+避免跑到一半才发现额度不够；**不扣次数的工具（格式转换/去水印）不参与这道校验**。
 
 **额度什么时候恢复？**
 
@@ -234,7 +238,7 @@ CLI 对会员、算粒、免费额度的处理是「先看再跑、跑完回读�
 | 跨天后翻译额度 | 7 → 7（未回补） |
 | 跨天后扩图额度 | 0 → 0（未回补） |
 | 抠图额度 | `segmentation_login_num` 连续调用始终 10（常量），真实消耗在 `segmentation_used_free_num`（每跑一次 +1） |
-| 免费工具 | 格式转换、去水印连跑 3 次计数完全不动（不扣次数）；图像扩展 0 次时仍能出图 |
+| 免费工具 | 格式转换、去水印连跑 3 次计数完全不动（不扣次数）。图像扩展 2026-12-02 复测改为走算粒，原先「0 次也能出图」已失效 |
 
 结论：这些字段混着「当日发放量」「一次性试用余量」等不同口径，接口里也没有下发重置时间戳。
 CLI 只做两件事：把非 0 视为可用、把 0 视为不可用（不扣次数的工具一律放行）；恢复时机以站点实际表现为准。
@@ -252,6 +256,19 @@ CLI 只做两件事：把非 0 视为可用、把 0 视为不可用（不扣次�
 | 3 | 未登录 / 登录态失效（`PWISH_TOKEN` 无效） |
 | 4 | 功能预留未实现（`video` / `shadow` / `collage` / `batch suite` / `batch detail`），调用会说明卡点与替代方案 |
 | 7 | 部分成功：**`gen` 部分张失败**，**或**结果已生成但下载失败（此时会打印 URL，`--json` 带 `downloadsFailed`），**或** `history --all` 翻页中断但已取到的条目已保留（`--json` 带 `error.page`）。注意 `batch` 有项失败是 **1** 不是 7 |
+
+### 错误码（`--json` 的 `error.code`）
+
+`--json` 下失败一定是 `{"error":{"code","message"}}`，`code` 是稳定契约。
+全部 60+ 个码（含义 + 该怎么做）由 CLI 自己描述，**不需要翻文档**：
+
+```bash
+pwish help --json | jq '.errorCodes.NO_SELLING'
+# { "text": "套图 / 详情图缺少卖点", "fix": "补 --selling \"产品名 + 卖点\"" }
+```
+
+`errorCodes` 与源码强制同步：新增一个抛错点却没登记说明，`npm test` 直接红。
+这样 agent 拿到任何 `code` 都能查到「重试」还是「改参数」。
 
 `--json` 模式下 stdout 只有一份 JSON，进度与提示都走 stderr，可以直接管道消费。
 **命令抛出错误时也输出 JSON**（`{"error":{"code":"NOT_FOUND","message":"…"}}`），退出码不变，脚本无需解析 stderr。
@@ -282,7 +299,7 @@ pwish quota --json                    # 机器可读，含会员到期与算粒�
 # 结构：{ userId, membership{isVip,licenseType,expiredAt}, credits{free,allFree,...},
 #        models{<模型>: 剩余次数}, designer{suite,detail,edit,text2img}, tools{<工具>: 剩余次数},
 #        toolFlags{<工具>: {free, noBlock}} }
-# 注意 tools.<工具> 只是计数：free=true 的工具（convert/dewatermark/expand）计数为 0
+# 注意 tools.<工具> 只是计数：free=true 的工具（convert / dewatermark）计数为 0
 # 也能正常用，脚本别按 tools.convert === 0 判定不可用——要看 toolFlags.convert.free
 pwish models                          # 模型 / 比例 / 清晰度表
 pwish help --json                     # 机器可读的命令目录（含退出码表与环境变量）
@@ -493,7 +510,7 @@ pwish skill --install
 | `whitebg`（商品还原/白底） | 2026-11-27 | 939 KB PNG，额度 4 → 3（0.13.0） |
 | `translate`（图片翻译） | 2026-11-27 | 版式保留、文字替换成功（0.13.x） |
 | `wrinkle` / `mannequin` / `flatlay` | 2026-11-27 | 分别出图，额度 4→3 / 2→0 / 2→1（0.15.0） |
-| `expand`（扩图） | 2026-11-29 | 198 KB 正常落盘；顺带发现该工具不扣次数（0.22.1） |
+| `expand`（扩图） | 2026-11-29 | 198 KB 正常落盘。**2026-12-02 复测改为走算粒**（`15546 use count exceed`），免费账号已无法使用 |
 | `convert` / `dewatermark` 不扣次数 | 2026-11-29 | 连跑 3 次计数不动（0.22.2） |
 | `batch gen` | 2026-11-26 | 1 张图 → 1 张成品（nano-banana-pro） |
 | `batch <工具>` | **仅本地假服务验证** | 逐张成败/汇总/并发上限都有用例，**未对线上批量跑过** |
@@ -564,7 +581,7 @@ PR 同样欢迎，尤其是：
 
 **产品与环境限制**：
 
-- **哪些工具不扣次数**（实测连跑 3 次计数不动）：格式转换、去水印、图像扩展。
+- **哪些工具不扣次数**（实测连跑 3 次计数不动）：格式转换、去水印。图像扩展 2026-12-02 复测已改为算粒计费。
   `pwish quota` 会标注「实测不扣次数」，`--dry-run` 也报「预计消耗 0 次」。
 - **抠图 / 变清晰的剩余按「登录赠送总额 - 已用」算**：站点给的 `*_login_num` 是常量，
   真实消耗记在 `*_used_free_num`。

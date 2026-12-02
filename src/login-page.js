@@ -82,6 +82,23 @@ const LOGO_SVG = `<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" ar
 <path d="M24 17c5.2 0 8.6 3.3 8.6 7.2S29.2 31.4 24 31.4 15.4 28.1 15.4 24.2 18.8 17 24 17z" fill="url(#g)"/>
 </svg>`;
 
+
+/**
+ * 把值安全地注入到 <script> 里。
+ *
+ * `JSON.stringify` 只处理引号，`</script>` 会原样留在输出里并**提前结束脚本块**，
+ * 后续内容就被当成 HTML —— 一个来自 origin/state 的字符串能变成任意脚本。
+ * 这里把 `<` `>` `&` 与行分隔符一并转成 \u 转义（JS 字符串里等价，HTML 解析器不认）。
+ */
+function jsLiteral(value) {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
 export function renderLoginPage({ origin, state }) {
   return `<!doctype html>
 <html lang="zh-CN">
@@ -131,8 +148,8 @@ export function renderLoginPage({ origin, state }) {
 
 <script>
 (function () {
-  var ORIGIN = ${JSON.stringify(origin)};
-  var STATE = ${JSON.stringify(state)};
+  var ORIGIN = ${jsLiteral(origin)};
+  var STATE = ${jsLiteral(state)};
   var hintEl = document.getElementById("hint");
   var qrImg = document.getElementById("qr");
   var pollTimer = null;

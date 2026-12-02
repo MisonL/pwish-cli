@@ -3,6 +3,7 @@ import { netFetch } from "./net.js";
 import { sanitizeName, fitName } from "./filename.js";
 import { assertImageBytes, sniffImageExt } from "./imagebytes.js";
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 
 /** 轮询直到任务完成；返回后端最终 data。 */
 /**
@@ -44,8 +45,7 @@ export async function pollTask(
         const err = new Error(failureText(state, data));
         // 服务端常把 code 给成数字（15546），归一化成稳定的字符串码：
         // 否则 isQuotaExhausted 只认 "CREDIT_NOT_ENOUGH"，批量不会提前熔断
-        const rawCode = data.code !== undefined ? String(data.code) : String(state);
-        err.code = FAILURE_CODES[rawCode] || (typeof data.code === "string" ? data.code : rawCode);
+        err.code = normalizeFailureCode(state, data);
         err.payload = data;
         throw err;
       }
@@ -130,6 +130,21 @@ export function failureText(state, data = {}) {
   return `${label}${data.error ? `：${data.error}` : ""}`;
 }
 
+
+/**
+ * 失败码归一化：把服务端可能给的数字/字符串失败码转成稳定的 CLI 错误码。
+ *
+ * 单条轮询与批量轮询必须共用同一套——以前各写一份，批量那份用原始数字，
+ * `isQuotaExhausted()` 比的是 "CREDIT_NOT_ENOUGH"，数字永远不等 → 额度熔断不生效。
+ */
+function normalizeFailureCode(state, data = {}) {
+  const bizCode = data.code !== undefined && data.code !== null ? String(data.code) : null;
+  const mapped = (bizCode && FAILURE_CODES[bizCode]) || FAILURE_CODES[String(state)];
+  if (mapped) return mapped;
+  if (bizCode) return bizCode;
+  return "TASK_FAILED";
+}
+
 /** 服务端失败码 → 稳定的 CLI 错误码（批量模式靠它判断「额度用尽，别再建任务了」）。 */
 const FAILURE_CODES = {
   15546: "CREDIT_NOT_ENOUGH",
@@ -198,8 +213,6 @@ export async function waitForTasks(
     try {
       map = await batchTasks(client, pending);
       errorCount = 0;
-      // 注意：不要在这里清零 missCount。批量接口「成功但返回空」也是异常形态，
-      // 一旦清零，下面的 missCount > 10 永远到不了，任务会一直空转到超时。
     } catch (err) {
       errorCount += 1;
       if (errorCount >= maxConsecutiveErrors) {
@@ -211,7 +224,11 @@ export async function waitForTasks(
       await new Promise((r) => setTimeout(r, intervalMs));
       continue;
     }
-    if (!map || (pending.length > 0 && Object.keys(map).length === 0)) {
+    if (map && Object.keys(map).length > 0) {
+      // 拿到有效结果就清零：只有**连续**空响应才算异常。
+      // 以前永不清零，15 分钟任务里零星几次空响应会累积到 11 次，把正常推进的任务判失败
+      missCount = 0;
+    } else if (!map || pending.length > 0) {
       // 批量接口偶尔返回空对象；连续多次全空才认为异常
       missCount += 1;
       if (missCount > 10) {
@@ -234,7 +251,9 @@ export async function waitForTasks(
           ...item,
           failed: true,
           error: failureText(state, item),
-          code: item.code !== undefined ? item.code : Number(state) === 15546 ? "CREDIT_NOT_ENOUGH" : "TASK_FAILED",
+          // 必须归一化成稳定字符串码：服务端会把失败码给成数字（15546），
+          // 而 isQuotaExhausted() 比的是 "CREDIT_NOT_ENOUGH"，数字永远不相等 → 熔断失效
+          code: normalizeFailureCode(state, item),
         });
       }
       else if (isDoneState(state, item)) done.set(id, item);
@@ -310,8 +329,16 @@ export function writeFileUnique(file, buf) {
   const dir = path.dirname(file);
   const ext = path.extname(file);
   const stem = path.basename(file, ext);
-  const tmp = path.join(dir, `.${stem}.${process.pid}.part`);
-  fs.writeFileSync(tmp, buf);
+  // 临时名要不可预测且不跟随已有符号链接：
+  // 以前是 `.${stem}.${pid}.part`，同目录下有不怀好意的同名符号链接时，
+  // writeFileSync 会照着写进链接目标，破坏无关文件
+  const tmp = path.join(dir, `.${stem}.${process.pid}.${randomBytes(6).toString("hex")}.part`);
+  const fd = fs.openSync(tmp, "wx", 0o600);
+  try {
+    fs.writeFileSync(fd, buf);
+  } finally {
+    fs.closeSync(fd);
+  }
   try {
     for (let i = 0; i < 1000; i += 1) {
       const candidate = i === 0 ? file : path.join(dir, `${stem}-${i}${ext}`);
@@ -373,10 +400,13 @@ export async function downloadImage(url, outDir, basename, fallbackExt = ".png",
     // 每一跳都重新走 assertSafeUrl 再决定是否继续。
     res = await netFetch(safeUrl, { signal: AbortSignal.timeout(timeoutMs), redirect: "manual" });
     let hops = 0;
+    // 基准必须是「上一跳的地址」：用初始 safeUrl 解析相对 Location 会请求到错误路径
+    // （CDN 常见 `Location: /new/path`），有效图片直接下载失败
+    let current = safeUrl;
     while (res.status >= 300 && res.status < 400 && res.headers?.get?.("location") && hops < 5) {
       hops += 1;
-      const next = assertSafeUrl(new URL(res.headers.get("location"), safeUrl).toString());
-      res = await netFetch(next, { signal: AbortSignal.timeout(timeoutMs), redirect: "manual" });
+      current = assertSafeUrl(new URL(res.headers.get("location"), current).toString());
+      res = await netFetch(current, { signal: AbortSignal.timeout(timeoutMs), redirect: "manual" });
     }
     if (res.status >= 300 && res.status < 400) {
       const loop = new Error(`结果地址重定向次数过多：${safeUrl.slice(0, 120)}`);

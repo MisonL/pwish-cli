@@ -16,6 +16,8 @@ import { SUITE_SITES } from "../src/models.js";
 const ROOT = path.join(import.meta.dirname, "..");
 const skill = fs.readFileSync(path.join(ROOT, "skill/pwish/SKILL.md"), "utf8");
 const cli = fs.readFileSync(path.join(ROOT, "src/cli.js"), "utf8");
+// TOOLS 表已迁到 registry.js：文档一致性检查要读真正的定义处
+const registry = fs.readFileSync(path.join(ROOT, "src/registry.js"), "utf8");
 const models = fs.readFileSync(path.join(ROOT, "src/models.js"), "utf8");
 const tools = fs.readFileSync(path.join(ROOT, "src/tools.js"), "utf8");
 
@@ -37,7 +39,10 @@ test("SKILL.md 的 --size 取值与 GEN_SIZES 一致（4K 不能漏）", () => {
 
 test("SKILL.md 的工具输出扩展名与 TOOLS 表一致", () => {
   // TOOLS 里每个工具声明了 fallback 扩展名
-  const table = [...cli.matchAll(/^\s{2}(\w+): \{ label: "([^"]+)", run: .*?ext: "([^"]*)" \},$/gm)];
+  // 多行条目（mannequin / flatlay）的 ext 在下一行，正则要允许跨行
+  const table = [
+    ...registry.matchAll(/^\s{2}(\w+): (\{[\s\S]*?)ext: "([^"]*)",?\s*\},?$/gm),
+  ].map((m) => [m[0], m[1], /label: "([^"]+)"/.exec(m[2])?.[1], m[3]]);
   assert.ok(table.length >= 14, `TOOLS 表解析异常（${table.length} 条）`);
 
   // 文档工具表里出现「| `pwish <cmd> ...` | ... | ... | 输出 |」的行

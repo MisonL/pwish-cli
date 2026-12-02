@@ -96,7 +96,9 @@ export function npmCommand(platform = process.platform) {
 const CHECK_TTL_MS = 24 * 60 * 60 * 1000;
 /** 检查失败（离线/registry 挂）后 1 小时再试，不要一失败就锁 24 小时。 */
 const FAIL_RETRY_MS = 60 * 60 * 1000;
-const FETCH_TIMEOUT_MS = 3000; // 首次 TLS 握手实测约 1.1s，留足余量；每天最多一次
+// 版本查询挂在命令跑完之后，慢一点就是用户白等。实测首次 TLS 握手约 1.1s，
+// 这里给 1.5s：够正常往返，卡住时最多多等 1.5s（原来是 3s，用户能感觉到卡顿）
+const FETCH_TIMEOUT_MS = 1500;
 
 /** 语义化版本比较：a<b 返回负数，相等 0，a>b 正数。只处理 x.y.z（忽略预发布后缀）。 */
 export function compareVersion(a, b) {

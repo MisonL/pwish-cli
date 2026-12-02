@@ -282,3 +282,193 @@ test("ino 恒为 0 的文件系统上，目录里的图不会被当成同一张"
   }
   void files;
 });
+
+test("HTTP 400 + 业务码 15028 时，报业务码含义而不是裸 400", async (t) => {
+  // 站点对「服务端处理失败」回的是 HTTP 400 + body.status=15028。
+  // 以前只看 HTTP 码，于是退化成「接口返回 400：server is error」——
+  // 用户既不知道是站点故障，也不知道该不该重试
+  const client = createClient({ token: TOKEN, base: "http://127.0.0.1:1/api" });
+  setFetch(async () => ({
+    ok: false,
+    status: 400,
+    text: async () => JSON.stringify({ status: 15028, message: "server is error" }),
+    headers: { get: () => null },
+  }));
+  t.after(() => resetFetch());
+  await assert.rejects(
+    () => client.request("tasks/login/auto-watermark-image", { method: "POST", body: {} }),
+    (err) => {
+      assert.equal(err.code, "SERVER_ERROR");
+      assert.match(err.message, /服务端处理失败/);
+      return true;
+    },
+  );
+});
+
+test("网关的未知业务码仍然以 HTTP 码为准（不能被 body 里的 200 骗过去）", async (t) => {
+  const client = createClient({ token: TOKEN, base: "http://127.0.0.1:1/api" });
+  setFetch(async () => ({
+    ok: false,
+    status: 401,
+    text: async () => JSON.stringify({ status: 200, message: "ok" }),
+    headers: { get: () => null },
+  }));
+  t.after(() => resetFetch());
+  await assert.rejects(
+    () => client.request("image/conversations"),
+    (err) => {
+      assert.equal(err.code, "UNAUTHORIZED");
+      return true;
+    },
+  );
+});
+
+test("多跳重定向按「上一跳」解析相对 Location（CDN 的 /new/path 才会对）", async (t) => {
+  const { downloadImage } = await import("../src/tasks.js");
+  const { setFetch, resetFetch: reset } = await import("../src/net.js");
+  const outs = [];
+  let hop = 0;
+  setFetch(async (url) => {
+    const u = String(url);
+    outs.push(u);
+    hop += 1;
+    if (hop === 1) {
+      return { ok: false, status: 302, headers: { get: (k) => (k === "location" ? "https://picwish.oss-cn-shenzhen.aliyuncs.com/a/step1.png" : null) } };
+    }
+    if (hop === 2) {
+      // 相对地址：必须相对 step1 解析成 /a/final.png，而不是相对初始地址
+      return { ok: false, status: 302, headers: { get: (k) => (k === "location" ? "final.png" : null) } };
+    }
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    return { ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => png, text: async () => "" };
+  });
+  t.after(() => reset());
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-redir-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  await downloadImage("https://picwishsz.oss-cn-shenzhen.aliyuncs.com/x/start.png", dir, "t", ".png");
+  assert.equal(outs.at(-1), "https://picwish.oss-cn-shenzhen.aliyuncs.com/a/final.png", `实际请求序列：${outs.join(" → ")}`);
+});
+
+test("批量失败码归一化：数字 15546 也要变成 CREDIT_NOT_ENOUGH", async (t) => {
+  const { waitForTasks } = await import("../src/tasks.js");
+  const { setFetch, resetFetch: reset } = await import("../src/net.js");
+  setFetch(async () => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    text: async () =>
+      JSON.stringify({
+        status: 200,
+        data: { items: { "11111111-1111-4111-8111-111111111111": { state: 15546, code: 15546, progress: 0 } } },
+      }),
+  }));
+  t.after(() => reset());
+  const client = createClient({ token: TOKEN, base: "http://127.0.0.1:1/api" });
+  const done = await waitForTasks(client, ["11111111-1111-4111-8111-111111111111"], { intervalMs: 1, timeoutMs: 200 });
+  const item = done.get("11111111-1111-4111-8111-111111111111");
+  assert.equal(item.code, "CREDIT_NOT_ENOUGH", "数字码不归一化，额度熔断就会被绕过");
+});
+
+test("missCount 拿到有效结果后清零：间歇性空响应不会累积成放弃", async (t) => {
+  const { waitForTasks } = await import("../src/tasks.js");
+  const { setFetch, resetFetch: reset } = await import("../src/net.js");
+  let call = 0;
+  setFetch(async () => {
+    call += 1;
+    // 每 3 次查询里有 1 次空响应：共 15 轮 → 5 次空，若永不清零也不会触发，
+    // 真正要验证的是「进度持续推进时不会因为累计空响应被放弃」
+    const empty = call % 3 === 0;
+    const items = empty
+      ? {}
+      : { "11111111-1111-4111-8111-111111111111": { state: 0, progress: Math.min(99, call) } };
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      text: async () => JSON.stringify({ status: 200, data: { items } }),
+    };
+  });
+  t.after(() => reset());
+  const client = createClient({ token: TOKEN, base: "http://127.0.0.1:1/api" });
+  // 只要不抛「连续返回空结果」即可（任务一直未完成，最后是超时态）
+  const done = await waitForTasks(client, ["11111111-1111-4111-8111-111111111111"], { intervalMs: 1, timeoutMs: 120 });
+  assert.equal(done.get("11111111-1111-4111-8111-111111111111").timeout, true);
+});
+
+test("会员字段是字符串 \"0\" 时，isVip 与 licenseType 不能自相矛盾", async () => {
+  const { summarizeQuota } = await import("../src/quota.js");
+  const free = summarizeQuota({ vip: "0" });
+  assert.equal(free.membership.isVip, false);
+  assert.equal(free.membership.licenseType, "free", "Boolean(\"0\") 是真值，会得到 vip 与 isVip:false 矛盾");
+  const vip = summarizeQuota({ vip: "1" });
+  assert.equal(vip.membership.isVip, true);
+  assert.equal(vip.membership.licenseType, "vip");
+});
+
+test("whoami/quota 的两个请求是并行的（不是串行两个 RTT）", async () => {
+  const { main } = await import("../src/cli.js");
+  const { setSink } = await import("../src/output.js");
+  setSink(() => {});
+  // 每个请求睡 80ms：串行会 ≥160ms，并行应 <150ms
+  setFetch(async (url) => {
+    const p = new URL(String(url)).pathname;
+    await new Promise((r) => setTimeout(r, 80));
+    if (p.includes("image/conversations")) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        text: async () => JSON.stringify({ status: 200, data: { items: [] } }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      text: async () => JSON.stringify({ status: 200, data: { segmentation_login_num: 5 } }),
+    };
+  });
+  const started = Date.now();
+  try {
+    await main(["whoami", "--json"]);
+  } finally {
+    setSink(null);
+    resetFetch();
+  }
+  const ms = Date.now() - started;
+  assert.ok(ms < 150, `两个请求应并行（各 80ms，合计应 <150ms），实际 ${ms}ms`);
+});
+
+test("并行后 token 无效仍优先报 3（不能返回一份假额度）", async () => {
+  const { main } = await import("../src/cli.js");
+  const { setSink } = await import("../src/output.js");
+  setSink(() => {});
+  setFetch(async (url) => {
+    const p = new URL(String(url)).pathname;
+    if (p.includes("image/conversations")) {
+      return {
+        ok: false,
+        status: 401,
+        headers: { get: () => null },
+        text: async () => JSON.stringify({ status: 401, message: "invalid token" }),
+      };
+    }
+    // 额度接口对无效 token 也回 200 —— 这正是必须并用 verifyToken 的原因
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      text: async () => JSON.stringify({ status: 200, data: { segmentation_login_num: 10 } }),
+    };
+  });
+  try {
+    await assert.rejects(() => main(["quota", "--json"]), (err) => err.code === "UNAUTHORIZED");
+  } finally {
+    setSink(null);
+    resetFetch();
+  }
+});

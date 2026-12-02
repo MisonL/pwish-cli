@@ -12,7 +12,9 @@ description: 用 `pwish` 命令行工具调用佐糖（picwish.cn）的图片能
 
 | 状态 | 能力 | 你怎么说 |
 |---|---|---|
-| 真跑通（2026-11-26 / 27 / 29） | `cutout` `upscale` `restore` `bg` `dewatermark` `erase` `colorize` `convert` `whitebg` `translate` `wrinkle` `mannequin` `flatlay` `expand`、`batch gen` | 可以直接做 |
+| 真跑通（2026-11-26 / 27 / 29） | `cutout` `upscale` `restore` `bg` `erase` `colorize` `convert` `whitebg` `translate` `wrinkle` `mannequin` `flatlay`、`batch gen` | 可以直接做 |
+| **当前服务端故障**（2026-12-02 复测） | `dewatermark` | 站点回 `15028 server is error`，**先别承诺能去水印**；失败就说服务端问题，别重试 |
+| **需要算粒**（2026-12-02 复测） | `expand` | 免费账号必失败（`15546 use count exceed`），价格按算粒算 |
 | 早期跑通、**未再复测** | `gen`（一句话生图） | 可以做，但别打包票「一定出好图」 |
 | **无成功样本** | `suite` `detail`（免费账号必失败）、`video` `shadow` `collage` `batch suite` | **不要承诺能出**，先说明需要会员/算粒 |
 | **仅本地验证** | `batch <工具>` 的线上批量 | 首次用先拿 2–3 张试，别一上来怼整个目录 |
@@ -61,8 +63,8 @@ pwish quota    # 生图模型 / 设计任务 / 图片工具 三类免费次数�
 | 服装：平铺俯拍 | `flatlay` | 同上 |
 | 服装：褶皱太多 | `wrinkle` | 只去褶皱，不改版型 |
 | 海报要换语种重投 | `translate --to ENG` | 保留版式只换文字，gen 会重画整张图 |
-| 裁掉/扩展画面 | `expand --to 16:9` | 自动补全边缘内容，比裁剪+拼接自然 |
-| 去掉水印/杂物 | `dewatermark` / `erase --mask` | `erase` 需要蒙版，没有蒙版就让用户提供 |
+| 裁掉/扩展画面 | `expand --to 16:9` | 自动补全边缘；**需要算粒**，免费账号会失败 |
+| 去掉水印/杂物 | `dewatermark` / `erase --mask` | `erase` 需要蒙版；`dewatermark` 当前服务端报 15028，先用 `erase` 兜底 |
 | 黑白老照片上色 | `colorize` | — |
 | 改格式（png→jpg/webp） | `convert --format jpg` | 本地不处理，走服务端转码，别用系统工具 |
 | 手上有一批图要同样处理 | `batch <工具> <目录>` | 逐张跑、逐张报，比循环调 CLI 快；TTY 下有 N/M 进度与预计剩余 |
@@ -255,7 +257,9 @@ pwish queue                       # 服务端队列状态
 ### 额度语义速查
 
 - 抠图 / 变清晰的「剩余」= 登录赠送总额 − 已用（站点给的总数字段是常量，不会变）。
-- **格式转换 / 去水印 / 图像扩展实测不扣次数**，`--dry-run` 报「预计消耗 0 次」，批量也不会被额度拦。
+- **格式转换 / 去水印实测不扣次数**，`--dry-run` 报「预计消耗 0 次」，批量也不会被额度拦。
+- **图像扩展不是**：2026-12-02 复测它按算粒计费（计数 `image_expand_num` 并不放行），
+  免费账号调用会得到 `15546 use count exceed`。别再说「0 次也能扩」。
 - 额度接口有传播延迟：刚跑完回读可能还是旧值，看到「站点计数暂未更新」属正常。
 - `--json` 不打印额度行，但生成类命令带 `quota:{before,remain,spent,stale}`。
   **`stale:true` 表示计数没更新，此时 `spent:0` 不代表没扣费**——不要据此告诉用户「这次免费」。
@@ -282,6 +286,19 @@ pwish queue                       # 服务端队列状态
 | `INVALID_PARAM` | 参数不对：检查 `--ratio/--size/--scenes` 取值 |
 | 任何错误 + `--json` | 失败时 stdout 仍是 `{"error":{"code","message"}}`，可直接解析；人看的提示在 stderr |
 | `task` / `download` 报「未找到」但刚登录过 | 先确认不是登录失效：token 过期现在会明确报 `UNAUTHORIZED`，不会伪装成「任务已过期」 |
+
+### 5.0 不知道某个 `error.code` 是什么意思
+
+**别猜，查表**：`pwish help --json` 里的 `errorCodes` 是完整的码表，
+每个码都带 `text`（含义）和 `fix`（该做什么——重试还是改参数）。
+
+```bash
+pwish help --json | jq -r '.errorCodes.NO_SELLING.fix'
+# 补 --selling "产品名 + 卖点"
+```
+
+这张表和源码强同步（新增抛错点没登记会直接测试失败），所以**表里没有的码就是不存在**，
+不要凭经验编一个处理方式。
 
 ### 5.1 失败后的处理顺序（照这个顺序，别跳步）
 

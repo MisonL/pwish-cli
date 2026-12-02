@@ -46,11 +46,39 @@ test("quotaDelta 的 stale 标记能在计数不更新时提醒脚本", async ()
 
 test("quota --json 的 toolFlags 标出免扣费工具（脚本别拿 0 判不可用）", async () => {
   const { isFreeTool } = await import("../src/quota.js");
-  // 这三个实测不扣次数：计数恒为 0 但功能可用，只看数字的脚本会误判
-  for (const tool of ["convert", "dewatermark", "expand"]) {
+  // convert / dewatermark 实测不扣次数：计数恒为 0 但功能可用，只看数字的脚本会误判
+  for (const tool of ["convert", "dewatermark"]) {
     assert.equal(isFreeTool(tool), true, `${tool} 应标为免费工具`);
   }
-  for (const tool of ["cutout", "upscale", "bg"]) {
+  // expand 曾经也在这里，但 2026-12-02 复测它走算粒（15546 use count exceed）：
+  // 标成 free 会让 --dry-run 说「预计消耗 0 次」，免费账号照着跑必然失败
+  for (const tool of ["cutout", "upscale", "bg", "expand"]) {
     assert.equal(isFreeTool(tool), false, `${tool} 不是免费工具`);
+  }
+});
+
+test("skill / logout 在 --json 下也输出 JSON（不能让 stdout 混进裸文本）", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const os = await import("node:os");
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const bin = path.join(import.meta.dirname, "..", "bin", "pwish.js");
+  // 必须用临时配置目录：上一次这条用例直接跑了真实的 logout，把用户的登录态清了
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "pw-json-"));
+  const run = (args, extraEnv = {}) =>
+    spawnSync(process.execPath, [bin, ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, PWISH_CONFIG_DIR: cfg, PWISH_NO_AUTO_UPGRADE: "1", ...extraEnv },
+    });
+
+  try {
+    for (const args of [["skill", "--showpath", "--json"], ["skill", "--print", "--json"], ["logout", "--json"]]) {
+      const res = run(args);
+      assert.equal(res.status, 0, `${args.join(" ")} 退出码 ${res.status}`);
+      assert.doesNotThrow(() => JSON.parse(res.stdout), `${args.join(" ")} 的 stdout 不是 JSON：${res.stdout.slice(0, 80)}`);
+    }
+  } finally {
+    fs.rmSync(cfg, { recursive: true, force: true });
   }
 });

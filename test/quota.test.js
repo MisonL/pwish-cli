@@ -159,10 +159,13 @@ test("普通工具额度为 0 时仍然拦下（对照：幽灵模特真的会 C
   assert.equal(preflight(quota, { kind: "tool", modelKey: "mannequin" }).level, "block");
 });
 
-test("实测不扣次数的工具（convert / dewatermark / expand）永远不拦", async () => {
+test("实测不扣次数的工具（convert / dewatermark）永远不拦", async () => {
+  // expand 2026-12-02 复测改为走算粒（服务端回 15546 use count exceed），
+  // 它不再属于「计数不参与放行」这一类，单独在下面断言
   const { preflight, isFreeTool } = await import("../src/quota.js");
-  for (const tool of ["convert", "dewatermark", "expand"]) {
+  for (const tool of ["convert", "dewatermark"]) {
     assert.equal(isFreeTool(tool), true, `${tool} 应标记为不扣次数`);
+    void 0;
     const quota = {
       membership: { isVip: false },
       models: {},
