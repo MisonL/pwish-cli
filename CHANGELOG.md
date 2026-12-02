@@ -8,6 +8,27 @@
 
 ## [Unreleased]
 
+## [0.31.2] - 2026-12-02
+
+最后一轮清扫：没有功能缺口，只剩两处健壮性与测试效率。
+
+### Fixed
+
+- **`writeCachedUser` 直接覆盖写 `user.json`**：进程被 Ctrl-C 或磁盘满会留下半截 JSON。
+  读侧虽有兜底（返回 null），但缓存就白丢了。改为和 `saveConfig` 一样的「临时文件 + rename」
+
+### Changed
+
+- **测试套件 9.6s → 6.9s**
+  - 假服务补上 `image/conversations`：此前 dry-run 测试里 `verifyToken` 每次都撞上
+    「假服务未模拟」→ 400ms 重试一次 → 被 `readQuota` 静默降级。**14 个工具白等 5 秒，
+    而且「额度预检」根本没被验证到**
+  - `npm pack` 清单在两个用例间复用（一次 ~2s）
+
+### Tests
+
+- 361 → **362**
+
 ## [0.31.1] - 2026-12-02
 
 0.31.0 的 CI 回修。

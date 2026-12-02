@@ -75,6 +75,9 @@ function fakeService({ pollData } = {}) {
     const body = typeof init.body === "string" ? safeJson(init.body) : null;
     calls.push({ url: u, path: parsed.pathname, method, body, query: Object.fromEntries(parsed.searchParams) });
 
+    // 登录态探针（verifyToken 用）：缺了它，readQuota 会走进 400ms 重试后降级，
+    // 每个工具的 dry-run 白等 400ms，而且「额度预检」根本没被验证
+    if (u.includes("image/conversations")) return json({ status: 200, data: { items: [] } });
     if (u.includes("vips/all-free-counts")) return json({ status: 200, data: { vip: "0" } });
     if (u.includes("authorizations/oss")) {
       const objects = {};

@@ -100,5 +100,10 @@ export function readCachedUser() {
 
 export function writeCachedUser(user) {
   fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(path.join(CONFIG_DIR, "user.json"), `${JSON.stringify(user, null, 2)}\n`, { mode: 0o600 });
+  // 和 saveConfig 一样走「临时文件 + rename」：直接覆盖写时，进程被 Ctrl-C
+  // 或磁盘满会留下半截 JSON。读侧虽然会兜住（返回 null），但缓存就白丢了
+  const file = path.join(CONFIG_DIR, "user.json");
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(user, null, 2)}\n`, { mode: 0o600 });
+  fs.renameSync(tmp, file);
 }

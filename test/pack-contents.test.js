@@ -6,8 +6,19 @@ import test from "node:test";
 
 const ROOT = path.join(import.meta.dirname, "..");
 
-/** 读 npm pack --json 的清单（兼容数组与对象两种形态）。 */
+/**
+ * 读 npm pack --json 的清单（兼容数组与对象两种形态）。
+ *
+ * 结果缓存：`npm pack` 一次要 ~2s，两个用例各跑一次就吃掉半个测试套件的时间。
+ * CI 上四个平台各跑一遍，这份缓存是实打实的节省。
+ */
+let packCache = null;
 function packFiles() {
+  if (!packCache) packCache = readPackFiles();
+  return packCache;
+}
+
+function readPackFiles() {
   const res = spawnSync("npm", ["pack", "--dry-run", "--json"], {
     cwd: ROOT,
     encoding: "utf8",

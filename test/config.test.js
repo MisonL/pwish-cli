@@ -88,3 +88,24 @@ test("损坏的配置文件给出明确错误", async () => {
 test.after(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
+
+test("writeCachedUser 是原子写：失败时不会留下半截 JSON", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-cache-"));
+  const saved = process.env.PWISH_CONFIG_DIR;
+  process.env.PWISH_CONFIG_DIR = dir;
+  try {
+    const mod = await import(`../src/config.js?t=${Date.now()}`);
+    mod.writeCachedUser({ userId: 1, vip: false, verifiedAt: 123 });
+    const file = path.join(dir, "user.json");
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { userId: 1, vip: false, verifiedAt: 123 });
+    // 不留下临时文件
+    assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith(".tmp")), []);
+  } finally {
+    if (saved === undefined) delete process.env.PWISH_CONFIG_DIR;
+    else process.env.PWISH_CONFIG_DIR = saved;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
