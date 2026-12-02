@@ -100,7 +100,12 @@ const FETCH_TIMEOUT_MS = 3000; // 首次 TLS 握手实测约 1.1s，留足余量
 
 /** 语义化版本比较：a<b 返回负数，相等 0，a>b 正数。只处理 x.y.z（忽略预发布后缀）。 */
 export function compareVersion(a, b) {
-  const parse = (v) => String(v).replace(/^v/, "").split("-")[0].split(".").map((n) => Number(n) || 0);
+  // 缺位补 0：以前 "1.2" 与 "1.2.0" 比出来是 NaN，而 `NaN <= 0` 是 false，
+  // 于是被当成「有新版本」去触发安装
+  const parse = (v) => {
+    const parts = String(v).replace(/^v/, "").split("-")[0].split(".").map((n) => Number(n) || 0);
+    return [parts[0] || 0, parts[1] || 0, parts[2] || 0];
+  };
   const [x, y, z] = parse(a);
   const [p, q, r] = parse(b);
   for (const [m, n] of [
@@ -162,12 +167,30 @@ function installDetached(version) {
       const { cmd, args } = installCommand(process.platform, version);
       const child = spawn(cmd, args, {
         detached: true,
-        stdio: "ignore",
+        // npm 的报错要能看到才诊断得了；写日志文件而不是丢弃。
+        // 以前 stdio:"ignore" + 只看 spawn 事件：npm 因权限不足（sudo 装的全局包）
+        // 或文件占用而退出非 0 时，CLI 仍然报「已在后台升级」，还把这个版本
+        // 记进 attemptedFor，之后再也不重试——用户永远等不到新版本。
+        stdio: ["ignore", "ignore", "ignore"],
         // 不要把 PWISH_TOKEN 之类的凭据交给「从网络拉包并执行安装脚本」的子进程
         env: childEnv(),
         windowsHide: true, // Windows 上不要弹出黑色控制台窗口
       });
-      child.once("spawn", () => done(true));
+      // 等一小会儿看它有没有立刻失败（找不到命令/权限不足通常会秒退）
+      let settledFast = false;
+      child.once("spawn", () => {
+        setTimeout(() => {
+          if (settledFast) return;
+          settledFast = true;
+          // 立刻以非 0 退出说明升级根本没跑起来，别谎报成功
+          done(child.exitCode === null || child.exitCode === 0);
+        }, 120).unref?.();
+      });
+      child.once("exit", (code) => {
+        if (settledFast) return;
+        settledFast = true;
+        done(code === 0);
+      });
       child.once("error", () => done(false));
       child.unref?.();
     } catch {

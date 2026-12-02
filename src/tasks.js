@@ -3,7 +3,6 @@ import { netFetch } from "./net.js";
 import { sanitizeName, fitName } from "./filename.js";
 import { assertImageBytes, sniffImageExt } from "./imagebytes.js";
 import path from "node:path";
-import { ApiError } from "./api.js";
 
 /** 轮询直到任务完成；返回后端最终 data。 */
 /**
@@ -70,6 +69,8 @@ export async function createImageMessage(client, payload) {
   const data = res.data || {};
   const taskId = data.task_id || data.message_id;
   if (!taskId) throw new Error("创建任务失败：接口未返回 task_id");
+  // 登记：Ctrl-C 中断时要提示这些任务仍在服务端跑（额度已扣）
+  trackTaskId(taskId);
   return { ...data, task_id: taskId, message_id: data.message_id || taskId };
 }
 
@@ -173,6 +174,15 @@ export function isDoneState(state, data = {}) {
  * 查询失败先重试，连续 `maxConsecutiveErrors` 次才放弃；放弃时把已完成的条目
  * 和 task_id 一起交给调用方，用户还能用 `pwish task <id>` 找回结果。
  */
+/** 本轮已建单的任务 id：Ctrl-C 时要靠它告诉用户任务还在服务端跑。 */
+const liveTasks = new Set();
+export function trackTaskId(id) {
+  if (id) liveTasks.add(String(id));
+}
+export function liveTaskIds() {
+  return [...liveTasks];
+}
+
 export async function waitForTasks(
   client,
   taskIds,
@@ -207,6 +217,8 @@ export async function waitForTasks(
       if (missCount > 10) {
         const err = new Error("任务查询连续返回空结果，已放弃（可用 `pwish task <task_id>` 逐个查询）");
         err.taskIds = taskIds;
+        // 已经跑完的那部分不能丢：钱花了、图也好了，调用方要能取回来
+        err.done = done;
         throw err;
       }
     }
@@ -273,7 +285,9 @@ export function assertSafeUrl(raw) {
   try {
     parsed = new URL(String(raw));
   } catch {
-    throw new Error(`结果地址不合法：${String(raw).slice(0, 120)}`);
+    const bad = new Error(`结果地址不合法：${String(raw).slice(0, 120)}`);
+      bad.code = "BAD_URL";
+      throw bad;
   }
   if (parsed.protocol !== "https:") throw new Error(`只允许 https 结果地址：${parsed.protocol}`);
   if (!ALLOWED_HOSTS.some((re) => re.test(parsed.hostname))) {
@@ -365,7 +379,9 @@ export async function downloadImage(url, outDir, basename, fallbackExt = ".png",
       res = await netFetch(next, { signal: AbortSignal.timeout(timeoutMs), redirect: "manual" });
     }
     if (res.status >= 300 && res.status < 400) {
-      throw new Error(`结果地址重定向次数过多：${safeUrl.slice(0, 120)}`);
+      const loop = new Error(`结果地址重定向次数过多：${safeUrl.slice(0, 120)}`);
+        loop.code = "BAD_URL";
+        throw loop;
     }
   } catch (err) {
     throw new Error(err.name === "TimeoutError" ? `下载超时（${Math.round(timeoutMs / 1000)}s）` : `下载失败：${err.message}`);
@@ -541,10 +557,9 @@ export async function queueStatus(client) {
  * 因此这里用会返回 401 的会话列表接口做探针。
  */
 export async function verifyToken(client) {
-  const res = await client.request("image/conversations", { query: { page: 1, per_page: 1 } });
-  if (res?.status && res.status !== 200) {
-    throw new ApiError("token 无效或已过期，请重新登录", { code: "UNAUTHORIZED", payload: res });
-  }
+  // 非 2xx 在 api.js 里已经抛成 ApiError（401/403 → UNAUTHORIZED），走得到这里的
+  // 一定是 2xx。以前那句 `res.status !== 200` 是死代码——真出现 201 还会被误判成未授权。
+  await client.request("image/conversations", { query: { page: 1, per_page: 1 } });
   return true;
 }
 

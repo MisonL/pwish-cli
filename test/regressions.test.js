@@ -243,3 +243,42 @@ test("额度预检真的会拦住联网（不能只测纯函数 preflight）", a
   assert.deepEqual(created, [], "被拦下后不能再发任何建任务请求");
   void client;
 });
+
+test("下载重试只对可重试错误生效（地址不合法/404 不该等三次）", async () => {
+  const { isRetryableDownloadError } = await import("../src/cli.js");
+  assert.equal(isRetryableDownloadError({ code: "TIMEOUT" }), true);
+  assert.equal(isRetryableDownloadError({ code: "NETWORK_ERROR" }), true);
+  assert.equal(isRetryableDownloadError({ status: 500 }), true);
+  assert.equal(isRetryableDownloadError({ status: 429 }), true);
+  // 这三类重试三次也不会变好，只会让每张坏图白等 3×120s
+  assert.equal(isRetryableDownloadError({ code: "BAD_URL" }), false);
+  assert.equal(isRetryableDownloadError({ status: 404 }), false);
+  assert.equal(isRetryableDownloadError({ status: 403 }), false);
+});
+
+test("ino 恒为 0 的文件系统上，目录里的图不会被当成同一张", async () => {
+  // 部分 FAT/exFAT/网络盘 ino 恒为 0：以前所有文件得到同一个去重键 →
+  // 目录里只处理第一张，静默丢活
+  const { collectInputs } = await import("../src/cli.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-ino-"));
+  const files = ["a.png", "b.png", "c.png"].map((n) => {
+    const f = path.join(dir, n);
+    fs.writeFileSync(f, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    return f;
+  });
+  const realStat = fs.statSync;
+  fs.statSync = (p, ...rest) => {
+    const st = realStat(p, ...rest);
+    // 模拟 ino=0 的文件系统
+    if (typeof p === "string" && p.endsWith(".png")) return { ...st, ino: 0, isFile: () => true };
+    return st;
+  };
+  try {
+    const out = collectInputs([dir]);
+    assert.equal(out.length, 3, `应收集 3 张，实际 ${out.length}`);
+  } finally {
+    fs.statSync = realStat;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  void files;
+});

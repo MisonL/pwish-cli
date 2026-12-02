@@ -507,3 +507,26 @@ test("--json 输出里带 quota 字段（before/remain/spent/stale）", async (t
   }
   assert.equal(typeof payload.quota.stale, "boolean");
 });
+
+test("进度相同不重复打，变化时才打（以前每 3s 刷一行同样的 40%）", async () => {
+  const { createProgressReporter } = await import("../src/output.js");
+  const lines = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (c) => {
+    lines.push(String(c));
+    return true;
+  };
+  try {
+    const report = createProgressReporter({ everyMs: 60_000 });
+    report("task-1", 40);
+    report("task-1", 40);
+    report("task-1", 40);
+    assert.equal(lines.length, 1, `同样的 40% 只该打一行，实际 ${lines.length}`);
+    report("task-1", 70);
+    assert.equal(lines.length, 2, "进度变化要打出来");
+    report("task-2", 40);
+    assert.equal(lines.length, 3, "不同任务各自独立计");
+  } finally {
+    process.stderr.write = orig;
+  }
+});

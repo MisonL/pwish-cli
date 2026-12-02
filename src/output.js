@@ -76,6 +76,30 @@ export function json(obj) {
   writeResult(`${JSON.stringify(obj, null, 2)}\n`);
 }
 
+
+/**
+ * 「同一个百分比只在变化时打一次」+ 长时间无变化时给心跳。
+ *
+ * 以前每 3 秒无条件打一行 `40%`，服务端进度卡住时能刷几十行同样的内容；
+ * 而 progress 恒为 0 时又整段静默，用户分不清「在跑」和「假死」。
+ */
+export function createProgressReporter({ everyMs = 15_000 } = {}) {
+  const last = new Map();
+  const started = Date.now();
+  return function report(key, progress) {
+    const now = Date.now();
+    const pct = Number(progress) || 0;
+    const prev = last.get(key) || { pct: -1, at: 0 };
+    const changed = pct !== prev.pct;
+    const stale = now - prev.at >= everyMs;
+    if (!changed && !stale) return;
+    last.set(key, { pct, at: now });
+    const waited = Math.round((now - started) / 1000);
+    const tail = waited >= 10 ? `  ${dim}已等待 ${waited}s${reset}` : "";
+    log(`${dim}  ${String(key).slice(0, 8)} ${pct}%${tail}`);
+  };
+}
+
 /**
  * 当前是否处于 --json 模式。
  *

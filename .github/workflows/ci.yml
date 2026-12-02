@@ -25,6 +25,23 @@ jobs:
         run: npm test
       - name: 包体积
         run: npm run pack:size
+      # 装出来的包能不能跑：以前只测仓库里的文件，`files` 漏项（比如漏掉 skill/）
+      # 会静默发出坏包，而 skill-doc 测试读的是仓库副本、照样绿
+      - name: 打包冒烟（npm pack → 安装 → 跑）
+        run: |
+          set -e
+          PREFIX="$(mktemp -d)"
+          TARBALL="$(npm pack --silent)"
+          mkdir -p "$PREFIX/lib/node_modules/pwish-cli"
+          tar -xzf "$TARBALL" -C "$PREFIX/lib/node_modules/pwish-cli" --strip-components=1
+          rm -f "$TARBALL"
+          BIN="$PREFIX/lib/node_modules/pwish-cli/bin/pwish.js"
+          node "$BIN" --version
+          node "$BIN" skill --showpath | grep -q SKILL.md
+          PWISH_CONFIG_DIR="$PREFIX/cfg" node "$BIN" help --json > /dev/null
+          node "$BIN" skill --install --dir "$PREFIX/skills"
+          test -s "$PREFIX/skills/pwish/SKILL.md"
+          echo "✓ 打包冒烟通过"
 
   # Windows 单独跑一遍：npm 是 npm.cmd、没有 POSIX 权限位、路径分隔符不同，
   # 这些问题在 Linux runner 上永远暴露不出来

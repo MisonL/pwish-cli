@@ -40,7 +40,7 @@ pwish suite -i ./mug.jpg --selling "白瓷马克杯 350ml" --scenes main,selling
 | **成本预估** | `--dry-run` 只报告计划与预计消耗，不上传、不建任务、不扣额度 |
 | **结果管理** | 任务查询、历史会话、队列状态、过期链接重下 |
 | **零依赖** | 只用 Node 内置模块，运行时依赖 0 个 |
-| **小体积** | npm 包约 143 kB（截图留在仓库不进包，CI 有体积上限守卫） |
+| **小体积** | npm 包约 152 kB（截图留在仓库不进包，CI 有体积上限守卫） |
 
 ## 安装
 
@@ -51,7 +51,7 @@ npm i -g pwish-cli
 pwish --version
 ```
 
-无需登录 npm；Node.js **≥ 20.11**（使用内置 `fetch`，且用到 `import.meta.dirname`）。**无第三方运行时依赖。**
+无需登录 npm；Node.js **≥ 20.11**（使用内置 `fetch`；测试与脚本用到 `import.meta.dirname`）。**无第三方运行时依赖。**
 
 也可以免安装直接运行：`npx -y pwish-cli --version`。
 
@@ -94,7 +94,8 @@ npm i -g pwish-cli@latest        # 手动升级
 - **只在全局安装时升级**：`npx` 临时运行、项目内 `node_modules`、开发仓库一律跳过（不会偷偷装一份全局的）
 - 升级子进程拿不到 `PWISH_*` 环境变量（凭据不会交给「从网络装包并执行安装脚本」的进程）
 - 离线 / registry 不可用 / 超时一律**静默忽略**，不影响命令本身，1 小时后重试
-- 检查与安装都在命令**跑完之后**进行，不拖慢正常执行；stdout 不会被提示污染
+- 检查与安装都在命令**跑完之后**进行，不拖慢命令本身；stdout 不会被提示污染。
+  代价是每 24 小时第一次运行会为「查一次版本」多等约 0.3–3 秒（超时上限 3s），`--version`/`help` 等纯本地命令会跳过
 - `--version` / `help` / `models` / `skill` / `logout` 这类瞬时命令跳过检查（不为查版本多等一次网络）
 - `CI=true` 或 `PWISH_NO_AUTO_UPGRADE=1` 时完全跳过
 - Windows 下用 `npm.cmd` 后台安装（不会弹控制台窗口），缓存目录与配置目录一致（`%USERPROFILE%\.config\pwish`）
@@ -104,7 +105,7 @@ npm i -g pwish-cli@latest        # 手动升级
 ```bash
 npm run verify   # = check + format:check + test + pack:size（与 CI 四步一致）
 npm run check    # 自检：语法 / 未使用 import / 硬编码凭证 / 输出层规范
-npm test         # node --test，326 个用例
+npm test         # node --test，333 个用例
 npm run test:watch
 ```
 
@@ -279,7 +280,10 @@ pwish whoami                          # 当前账号：会员身份 + 算粒
 pwish quota                           # 额度总览：生图模型 / 设计任务 / 图片工具
 pwish quota --json                    # 机器可读，含会员到期与算粒字段
 # 结构：{ userId, membership{isVip,licenseType,expiredAt}, credits{free,allFree,...},
-#        models{<模型>: 剩余次数}, designer{suite,detail,edit,text2img}, tools{<工具>: 剩余次数} }
+#        models{<模型>: 剩余次数}, designer{suite,detail,edit,text2img}, tools{<工具>: 剩余次数},
+#        toolFlags{<工具>: {free, noBlock}} }
+# 注意 tools.<工具> 只是计数：free=true 的工具（convert/dewatermark/expand）计数为 0
+# 也能正常用，脚本别按 tools.convert === 0 判定不可用——要看 toolFlags.convert.free
 pwish models                          # 模型 / 比例 / 清晰度表
 pwish help --json                     # 机器可读的命令目录（含退出码表与环境变量）
 pwish --version --json                # {name, version}
@@ -491,7 +495,7 @@ pwish skill --install
 | `wrinkle` / `mannequin` / `flatlay` | 2026-11-27 | 分别出图，额度 4→3 / 2→0 / 2→1（0.15.0） |
 | `expand`（扩图） | 2026-11-29 | 198 KB 正常落盘；顺带发现该工具不扣次数（0.22.1） |
 | `convert` / `dewatermark` 不扣次数 | 2026-11-29 | 连跑 3 次计数不动（0.22.2） |
-| `batch gen` | 2026-11-27 | 1 张图 → 1 张成品（nano-banana-pro） |
+| `batch gen` | 2026-11-26 | 1 张图 → 1 张成品（nano-banana-pro） |
 | `batch <工具>` | **仅本地假服务验证** | 逐张成败/汇总/并发上限都有用例，**未对线上批量跑过** |
 | `history` / `show` / `task` / `download` / `queue` / `quota` / `whoami` | 2026-12-01 | 只读命令，每轮审查都复检 |
 | `gen`（一句话生图） | **2026-11-25**（早期） | 早期跑通；之后未再复测 |
@@ -566,7 +570,7 @@ PR 同样欢迎，尤其是：
   真实消耗记在 `*_used_free_num`。
 - **额度接口有传播延迟**：刚跑完可能读到旧值，所以额度行会写「站点计数暂未更新」而不是断言没扣。
 - 免费额度生成的图片**通常带水印**（以站点页面为准）。本地文件名是 CLI 自己拼的
-  （时间戳 + task 前缀），**不含水印标记**，别拿文件名判断有没有水印。
+  （`gen` 是时间戳 + task 前缀，工具类是原文件名 + 工具名 + 时间戳），**不含水印标记**，别拿文件名判断有没有水印。
 - 结果图片 URL 是签名链接（约 2 小时），过期用 `pwish download` 重新拉：它会重新查询任务，
   拿到服务端当时返回的最新地址；CLI 本身不做签名计算。
 - 多图上传走 3 路并发（实测 2 张图从 2.6s 降到 0.5s），返回顺序仍与入参一致；

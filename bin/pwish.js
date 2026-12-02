@@ -3,7 +3,8 @@ import { main } from "../src/cli.js";
 import { UserError } from "../src/config.js";
 import { ApiError } from "../src/api.js";
 import { runUpgradeCheck } from "../src/upgrade.js";
-import { dim, red, reset, isJsonMode } from "../src/output.js";
+import { dim, red, yellow, reset, isJsonMode } from "../src/output.js";
+import { liveTaskIds } from "../src/tasks.js";
 
 /** --json 时错误也要机器可读：stdout 输出 {error:{code,message}}，人看的版本仍走 stderr。 */
 function jsonError(err) {
@@ -18,6 +19,27 @@ function jsonError(err) {
   };
   process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
 }
+
+/**
+ * Ctrl-C：中断前把已建单的任务 id 打出来。
+ *
+ * 以前直接退出，用户手上什么都没有——任务还在服务端跑、额度也扣了，
+ * 想取回只能重跑（二次扣费）。这里只打印线索，不做任何网络请求。
+ */
+let interrupted = false;
+process.on("SIGINT", () => {
+  if (interrupted) process.exit(130); // 第二次连按就硬退
+  interrupted = true;
+  const ids = liveTaskIds();
+  process.stderr.write(`\n${yellow}! 已中断${reset}\n`);
+  if (ids.length) {
+    process.stderr.write(`  这些任务已在服务端创建（额度已扣），稍后可用 \`pwish task <id>\` 取回：\n`);
+    for (const id of ids) process.stderr.write(`    ${id}\n`);
+  } else {
+    process.stderr.write("  没有已创建的任务。\n");
+  }
+  process.exit(130);
+});
 
 try {
   const code = await main(process.argv.slice(2));

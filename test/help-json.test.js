@@ -76,3 +76,34 @@ test("预留功能在 JSON 里明确标成未实现，不让脚本误以为能�
     assert.match(payload.commands.find((c) => c.name === name).summary, /未实现/);
   }
 });
+
+test("每个命令都有可用的 usage，且 help <cmd> 能给出它", async () => {
+  const { helpPayload, commandHelp, help } = await import("../src/cli.js");
+  const payload = helpPayload();
+  const missing = payload.commands.filter((c) => !c.usage);
+  assert.deepEqual(missing.map((c) => c.name), [], "每个命令都必须有 usage（agent 靠它拼命令）");
+
+  for (const name of ["gen", "cutout", "batch", "download", "suite"]) {
+    const d = commandHelp(name);
+    assert.ok(d, `${name} 应有单命令帮助`);
+    assert.ok(d.usage.startsWith(`pwish ${name}`), `${name} 的 usage 应以 pwish ${name} 开头：${d.usage}`);
+  }
+  assert.equal(commandHelp("nosuchcmd"), null, "未知命令返回 null 而不是编一个");
+  void help;
+});
+
+test("单命令帮助的 flags 与参数解析器认识的一致（不能写了解析不了的选项）", async () => {
+  const { helpPayload } = await import("../src/cli.js");
+  const { parseArgs } = await import("../src/args.js");
+  for (const cmd of helpPayload().commands) {
+    for (const flag of cmd.flags || []) {
+      if (!flag.startsWith("--") && !flag.startsWith("-")) continue;
+      const name = flag.split(/[\s/=]/)[0];
+      // 带值的长选项要能被解析（给个值），纯开关也能
+      assert.doesNotThrow(
+        () => parseArgs([cmd.name, name, "x"]),
+        `${cmd.name} 的选项 ${name} 在帮助里出现，但解析器不认识`,
+      );
+    }
+  }
+});

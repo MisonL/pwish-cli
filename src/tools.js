@@ -41,6 +41,8 @@ function poll(client, endpoint, taskId, timeoutMs, query, { onProgress } = {}) {
 async function run(client, { file, prefix = PREFIX.general, endpoint, body, timeoutMs, label, onProgress }) {
   const { resourceId } = await uploadFile(client, file, prefix);
   const taskId = await create(client, endpoint, body(resourceId), label);
+  // 建单即扣额度：先把 id 交出去，等待超时/中断时用户还能 `pwish task <id>` 取回
+  onProgress?.({ taskId, state: 0, progress: 0, created: true });
   const data = await poll(client, endpoint, taskId, timeoutMs, undefined, { onProgress });
   return { taskId, data, resourceId };
 }
@@ -163,14 +165,23 @@ export async function translateImage(client, { file, from = "CHS", to = "ENG", t
   };
   const source = norm(from);
   const target = norm(to);
-  for (const [value, label] of [[source, "--from"], [target, "--to"]]) {
-    if (!TRANSLATE_LANGS.includes(value)) {
-      throw new UserError(`不支持的${label}语言：${value}（可用：${TRANSLATE_LANGS.join(" / ")}）`, "BAD_LANG");
+  // 目标语言可选值里没有 auto：把它列进去会让人以为能用，实际服务端直接 task failed
+  const concrete = TRANSLATE_LANGS.filter((v) => v !== "auto");
+  for (const [value, label, list] of [
+    // --from 放 auto 进来，让下面那条更具体的提示生效（而不是笼统说「不支持」）
+    [source, "--from", TRANSLATE_LANGS],
+    [target, "--to", concrete],
+  ]) {
+    if (!list.includes(value)) {
+      throw new UserError(`不支持的${label}语言：${value}（可用：${list.join(" / ")}）`, "BAD_LANG");
     }
   }
   // 服务端对 auto 会直接返回 task failed（实测），本地拦掉，别白跑一次
   if (source === "auto") {
     throw new UserError("服务端不支持自动识别源语言，请按图片实际语种传 --from（如 CHS / ENG）", "BAD_LANG");
+  }
+  if (target === "auto") {
+    throw new UserError("目标语言不能用 auto，请明确指定要译成的语言（如 ENG / JPN）", "BAD_LANG");
   }
   if (source === target) throw new UserError("源语言与目标语言相同，翻译没有意义", "BAD_LANG");
 

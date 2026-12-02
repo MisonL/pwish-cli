@@ -78,3 +78,15 @@ test("批量里混入 0 字节文件时，整批在建任务前报错并列出�
   }
   assert.equal(out, "", "报错前不应有输出");
 });
+
+test("超过 20MB 在 precheck 阶段就拦下（--dry-run 也要能发现）", (t) => {
+  const dir = tmp(t);
+  const big = path.join(dir, "big.png");
+  // 只写 1 字节头 + 稀疏文件扩展，避免真的占 21MB 磁盘
+  const fd = fs.openSync(big, "w");
+  fs.writeSync(fd, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  fs.ftruncateSync(fd, 21 * 1024 * 1024);
+  fs.closeSync(fd);
+  // 以前这里要等真正上传才报 FILE_TOO_LARGE，dry-run 会说「计划 OK」
+  assert.throws(() => precheckImages([big]), /超过 20MB 上限/);
+});

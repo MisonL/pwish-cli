@@ -131,12 +131,14 @@ export function parseArgs(argv) {
 /** 从 stdin 读取全部内容（非 TTY 时）。 */
 export function readStdin() {
   if (process.stdin.isTTY) return Promise.resolve("");
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let data = "";
     process.stdin.setEncoding("utf8");
     process.stdin.on("data", (chunk) => {
       data += chunk;
     });
     process.stdin.on("end", () => resolve(data.trim()));
+    // 没有 error 处理时 stdin 出错这个 Promise 永不 settle，命令会静默挂住
+    process.stdin.on("error", (err) => reject(new UserError(`读取标准输入失败：${err.message}`, "STDIN_ERROR")));
   });
 }

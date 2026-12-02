@@ -2,6 +2,41 @@ import { UserError, loadConfig, resolveToken } from "./config.js";
 import { netFetch } from "./net.js";
 import { log } from "./output.js";
 
+
+
+/** 响应体上限：正常业务体几十 KB，2MB 已经远超需要。 */
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+
+/** 读文本但不超过 maxBytes；超了就只留前 200 字符用于报错。 */
+async function readTextCapped(res, maxBytes) {
+  const declared = Number(res.headers?.get?.("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new ApiError(`响应体过大（${Math.round(declared / 1024)}KB），已拒绝读取`, {
+      status: res.status,
+      code: "BAD_RESPONSE",
+    });
+  }
+  const text = await res.text();
+  if (text.length > maxBytes) {
+    throw new ApiError(`响应体过大（${Math.round(text.length / 1024)}KB），已拒绝解析`, {
+      status: res.status,
+      code: "BAD_RESPONSE",
+    });
+  }
+  return text;
+}
+
+/** 读 429 响应里的 Retry-After（秒数或 HTTP 日期）；没有就给 0。 */
+function retryAfterMs(err) {
+  const raw = err?.retryAfter;
+  if (raw === undefined || raw === null) return 0;
+  const secs = Number(raw);
+  if (Number.isFinite(secs) && secs >= 0) return Math.min(secs * 1000, 30_000);
+  const at = Date.parse(String(raw));
+  if (Number.isFinite(at)) return Math.min(Math.max(0, at - Date.now()), 30_000);
+  return 0;
+}
+
 /** Error codes returned by the backend, mapped to stable CLI error names. */
 const API_ERRORS = {
   15546: ["CREDIT_NOT_ENOUGH", "算粒不足（用 `pwish quota` 看余额；可换便宜模型或升级会员）"],
@@ -76,8 +111,9 @@ export function createClient(overrides = {}) {
         const retryable =
           method === "GET" && isRetryable(err) && attempt < maxRetries;
         if (!retryable) throw err;
-        // 重试前给一行提示，避免用户以为命令卡死
-        const wait = 400 * (attempt + 1);
+        // 重试前给一行提示，避免用户以为命令卡死。
+        // 429 优先按服务端给的 Retry-After 等：固定 400ms 等于在限流窗口里再补一枪
+        const wait = Math.max(400 * (attempt + 1), retryAfterMs(err));
         // 走 log()：--quiet 时不该再刷重试提示（原来裸写 stderr 绕过了开关）
         log(`…重试（${err.code === "TIMEOUT" || err.code === "NETWORK_ERROR" ? err.message.slice(0, 40) : `HTTP ${err.status}`}）`);
         await new Promise((r) => setTimeout(r, wait));
@@ -108,8 +144,9 @@ export function createClient(overrides = {}) {
         body: body ? JSON.stringify(body) : undefined,
         signal: controller.signal,
       });
-      // 响应体读取也在超时保护内：只限制首字节会让卡住的 body 无限期挂起
-      text = await res.text();
+      // 响应体读取也在超时保护内：只限制首字节会让卡住的 body 无限期挂起。
+      // 同时加大小上限：网关/代理偶发回超大 HTML 错误页，整包进内存会顶爆内存
+      text = await readTextCapped(res, MAX_BODY_BYTES);
     } catch (err) {
       const timedOut = err.name === "AbortError";
       throw new ApiError(
@@ -141,7 +178,11 @@ export function createClient(overrides = {}) {
     const okStatus = Number.isFinite(status) && status >= 200 && status < 300;
     if (!okStatus) {
       const { message, code } = describeApiError(status, json);
-      throw new ApiError(message, { status: res.status, code, payload: json });
+      const err = new ApiError(message, { status: res.status, code, payload: json });
+      // 429 的 Retry-After 要带到重试逻辑里，否则会在限流窗口内再补一枪
+      const after = res.headers?.get?.("retry-after");
+      if (after) err.retryAfter = after;
+      throw err;
     }
     return json;
   }
@@ -151,10 +192,6 @@ export function createClient(overrides = {}) {
     token,
     base,
     request,
-    /** Absolute URL for a path on the same API base (used for OSS-adjacent helpers). */
-    abs(path) {
-      return `${base}/${path.replace(/^\//, "")}?${common}`;
-    },
   };
 }
 

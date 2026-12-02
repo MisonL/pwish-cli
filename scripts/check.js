@@ -12,6 +12,17 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC_DIRS = ["src", "bin", "scripts"];
 const problems = [];
 
+/** 不限扩展名的递归列举（skill/ 下是 .md，和 walk 的 .js 过滤不兼容）。 */
+function walkAll(dir) {
+  const out = [];
+  for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
+    const rel = `${dir}/${entry.name}`;
+    if (entry.isDirectory()) out.push(...walkAll(rel));
+    else out.push(rel);
+  }
+  return out;
+}
+
 function walk(dir) {
   const out = [];
   for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
@@ -82,7 +93,9 @@ for (const file of files) {
 }
 
 // 8. 打包进 npm 的文件不能是 owner-only：`sudo npm i -g` 后普通用户会读不到、直接跑不起来
-for (const file of [...files, "LICENSE", "README.md", "CHANGELOG.md", "VERSIONING.md"]) {
+// skill/ 也要查：SKILL.md 变成 0600 后 `sudo npm i -g` 装给别人，`pwish skill --print` 会 EACCES
+const skillFiles = fs.existsSync(path.join(ROOT, "skill")) ? walkAll("skill") : [];
+for (const file of [...files, ...skillFiles, "LICENSE", "README.md", "CHANGELOG.md", "VERSIONING.md"]) {
   const abs = path.join(ROOT, file);
   if (!fs.existsSync(abs)) continue;
   const mode = fs.statSync(abs).mode & 0o777;

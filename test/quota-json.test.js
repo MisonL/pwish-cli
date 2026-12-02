@@ -43,3 +43,14 @@ test("quotaDelta 的 stale 标记能在计数不更新时提醒脚本", async ()
   assert.equal(q.spent, 0);
   assert.equal(q.stale, true, "计数没变要标 stale，别让脚本误判没扣费");
 });
+
+test("quota --json 的 toolFlags 标出免扣费工具（脚本别拿 0 判不可用）", async () => {
+  const { isFreeTool } = await import("../src/quota.js");
+  // 这三个实测不扣次数：计数恒为 0 但功能可用，只看数字的脚本会误判
+  for (const tool of ["convert", "dewatermark", "expand"]) {
+    assert.equal(isFreeTool(tool), true, `${tool} 应标为免费工具`);
+  }
+  for (const tool of ["cutout", "upscale", "bg"]) {
+    assert.equal(isFreeTool(tool), false, `${tool} 不是免费工具`);
+  }
+});
