@@ -368,10 +368,17 @@ export function startAuthServer({
     } catch (err) {
       // /api/* 必须回 JSON，否则前端解析 HTML 失败，用户只会看到「无法连接本机服务」
       const friendly = { BODY_TOO_LARGE: "请求体过大", BAD_JSON: "请求格式不正确" }[err.message] || err.message;
-      if (url.pathname.startsWith("/api/")) {
-        sendJson(500, { message: `服务异常：${friendly}` });
-      } else {
-        sendHtml(500, renderErrorPage(`服务异常：${escapeHtml(friendly)}`));
+      // 用户中途关掉标签页时连接已断，写响应会抛错；这里必须兜住，
+      // 否则 async handler 的 rejection 会变成 unhandledRejection 把 CLI 进程打死
+      try {
+        if (url.pathname.startsWith("/api/")) {
+          sendJson(500, { message: `服务异常：${friendly}` });
+        } else {
+          // renderErrorPage 内部已做 HTML 转义，这里再 escapeHtml 会变成 &amp;lt; 字面量
+          sendHtml(500, renderErrorPage(`服务异常：${friendly}`));
+        }
+      } catch {
+        /* 连接已断开，没人收这个响应了 */
       }
     }
   });

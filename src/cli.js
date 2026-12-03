@@ -1134,9 +1134,7 @@ async function cmdBatch(args) {
   await Promise.all(Array.from({ length: Math.min(concurrency, inputs.length) }, worker));
 
   const done = results.filter(Boolean);
-  const ok = done.filter((r) => r.ok).length;
-  const failed = done.length - ok;
-  const skipped = inputs.length - done.length;
+  const { ok, partial, failed, skipped } = summarizeBatch(done, inputs.length);
   const downloadsFailed = done.flatMap((r) => r.downloadsFailed || []);
 
   if (args.flags.json) {
@@ -1144,6 +1142,7 @@ async function cmdBatch(args) {
       tool: name,
       total: inputs.length,
       ok,
+      partial,
       failed,
       skipped,
       downloadsFailed,
@@ -1151,7 +1150,7 @@ async function cmdBatch(args) {
       quota: await quotaDelta(client, { kind: "tool", key: name, before: quota }),
     });
     if (failed || skipped) return 1;
-    return downloadsFailed.length ? 7 : 0;
+    return partial || downloadsFailed.length ? 7 : 0;
   }
 
   clearProgress();
@@ -1159,17 +1158,37 @@ async function cmdBatch(args) {
   const took = totalSec >= 1 ? `  ${dim}耗时 ${totalSec}s${reset}` : "";
   say(
     `完成 ${ok === inputs.length ? green : yellow}${ok}/${inputs.length}${reset}` +
-      `${failed ? `  ${yellow}失败 ${failed}${reset}` : ""}${skipped ? `  ${yellow}跳过 ${skipped}${reset}` : ""}${took}`,
+      `${partial ? `  ${yellow}部分 ${partial}${reset}` : ""}` +
+      `${failed ? `  ${yellow}失败 ${failed}${reset}` : ""}` +
+      `${skipped ? `  ${yellow}跳过 ${skipped}${reset}` : ""}${took}`,
   );
-  for (const r of done.filter((x) => !x.ok)) say(`  ${dim}${r.file}${reset}`);
+  for (const r of done.filter((x) => !x.ok || x.partial)) say(`  ${dim}${r.file}${reset}`);
   if (ok) await quotaAfterRun(client, { kind: "tool", key: name, label: tool.label, before: quota });
   if (failed || skipped) return 1;
-  if (downloadsFailed.length) {
+  if (partial || downloadsFailed.length) {
     say(`${yellow}! ${downloadsFailed.length} 张下载失败（额度已消耗），可用下面的 URL 手动重取：${reset}`);
     for (const f of downloadsFailed.slice(0, 10)) say(`  ${f.url} ${dim}(${f.error})${reset}`);
     return 7;
   }
   return 0;
+}
+
+
+/**
+ * 汇总一批结果：成功 / 部分成功 / 失败 / 跳过。
+ *
+ * 「部分成功」必须单列——以前并进 ok，导致「完成 N/M」把缺图的算成好的，
+ * 退出码还是 0，脚本会拿着不完整结果继续跑。
+ */
+export function summarizeBatch(done, total) {
+  const ok = done.filter((r) => r.ok && !r.partial).length;
+  const partial = done.filter((r) => r.partial).length;
+  return {
+    ok,
+    partial,
+    failed: done.length - ok - partial,
+    skipped: total - done.length,
+  };
 }
 
 /**
@@ -1387,9 +1406,7 @@ async function cmdGenBatch(args) {
   await Promise.all(Array.from({ length: Math.min(concurrency, inputs.length) }, worker));
 
   const done = results.filter(Boolean);
-  const ok = done.filter((r) => r.ok).length;
-  const failed = done.length - ok;
-  const skipped = inputs.length - done.length;
+  const { ok, partial, failed, skipped } = summarizeBatch(done, inputs.length);
   const downloadsFailed = done.flatMap((r) => r.downloadsFailed || []);
   if (args.flags.json) {
     json({
@@ -1398,6 +1415,7 @@ async function cmdGenBatch(args) {
       model: model.key,
       total: inputs.length,
       ok,
+      partial,
       failed,
       skipped,
       downloadsFailed,
@@ -1405,17 +1423,19 @@ async function cmdGenBatch(args) {
       quota: await quotaDelta(client, { kind: "model", key: model.key, before: quota }),
     });
     if (failed || skipped) return 1;
-    return downloadsFailed.length ? 7 : 0;
+    return partial || downloadsFailed.length ? 7 : 0;
   }
   say(
     `\n${ok === inputs.length ? green : yellow}完成 ${ok}/${inputs.length}${reset}` +
+      `${partial ? `  ${yellow}部分 ${partial}${reset}` : ""}` +
       `${failed ? `  ${yellow}失败 ${failed}${reset}` : ""}${skipped ? `  ${yellow}跳过 ${skipped}${reset}` : ""}` +
       `  会话: ${conversationId}`,
   );
-  for (const r of done.filter((x) => !x.ok)) say(`  ${dim}${r.file}${reset}`);
+  for (const r of done.filter((x) => !x.ok || x.partial)) say(`  ${dim}${r.file}${reset}`);
   if (ok) await quotaAfterRun(client, { kind: "model", key: model.key, label: model.key, before: quota });
   if (failed || skipped) return 1;
-  if (downloadsFailed.length) {
+  // partial（部分张失败）与整批下载失败一样，都是「部分成功」→ 7
+  if (partial || downloadsFailed.length) {
     say(`${yellow}! ${downloadsFailed.length} 张下载失败（额度已消耗），可用下面的 URL 手动重取：${reset}`);
     for (const f of downloadsFailed.slice(0, 10)) say(`  ${f.url} ${dim}(${f.error})${reset}`);
     return 7;

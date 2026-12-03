@@ -564,3 +564,23 @@ test("下载重试把 408 / 425 当暂时性错误（4xx 一律不重试会让�
   assert.equal(isRetryableDownloadError({ status: 403 }), false);
   assert.equal(isRetryableDownloadError({ status: 503 }), true);
 });
+
+test("批量汇总：部分成功不并进 ok（否则退出码 0、脚本以为拿全了）", async () => {
+  const { summarizeBatch } = await import("../src/cli.js");
+  const s = summarizeBatch(
+    [
+      { ok: true },
+      { ok: true, partial: true }, // 出图了但有张没落盘
+      { ok: false },
+    ],
+    4, // 4 张，只处理了 3 张
+  );
+  assert.deepEqual(s, { ok: 1, partial: 1, failed: 1, skipped: 1 });
+  // 三类之和 + 跳过 = 总数，任何一张都不会凭空消失
+  assert.equal(s.ok + s.partial + s.failed + s.skipped, 4);
+});
+
+test("批量汇总：全成功时 partial/failed 为 0", async () => {
+  const { summarizeBatch } = await import("../src/cli.js");
+  assert.deepEqual(summarizeBatch([{ ok: true }, { ok: true }], 2), { ok: 2, partial: 0, failed: 0, skipped: 0 });
+});

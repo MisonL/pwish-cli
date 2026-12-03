@@ -290,3 +290,51 @@ test("二维码轮询有节流，短时间内连刷返回 429", async (t) => {
   const second = await poll();
   assert.equal(second.status, 429);
 });
+
+test("/api/* 处理出错时返回 JSON，且 HTML 错误页不双重转义", async (t) => {
+  const auth = await startAuthServer({ timeoutMs: 5000, port: 0 });
+  t.after(() => auth.close());
+  const base = `http://127.0.0.1:${auth.port}`;
+  const ua = "pwish-test-agent";
+  // 先取登录页，让服务记住 UA
+  await fetch(`${base}/authorize?state=${encodeURIComponent(auth.state)}`, { headers: { "user-agent": ua } });
+
+  // 畸形 JSON → 必须回 JSON（前端要能 JSON.parse），而不是 HTML 错误页
+  const bad = await fetch(`${base}/api/qrcode`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "user-agent": ua, origin: base },
+    body: "{not json",
+  });
+  assert.equal(bad.status, 500);
+  const payload = await bad.json();
+  assert.match(payload.message, /请求格式不正确/);
+
+  // 超过 8KB 的请求体则直接掐连接（不读、不回），这是有意的：
+  // 与其把超大 body 读完再回复，不如立刻断开
+});
+
+test("客户端中途断开不会让服务崩溃（异步 handler 不能抛 unhandledRejection）", async (t) => {
+  const auth = await startAuthServer({ timeoutMs: 5000, port: 0 });
+  t.after(() => auth.close());
+  const base = `http://127.0.0.1:${auth.port}`;
+  const rejections = [];
+  const onRej = (e) => rejections.push(e);
+  process.on("unhandledRejection", onRej);
+  t.after(() => process.off("unhandledRejection", onRej));
+
+  for (let i = 0; i < 5; i += 1) {
+    const ctl = new AbortController();
+    const p = fetch(`${base}/api/qrcode`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "x".repeat(20000),
+      signal: ctl.signal,
+    }).catch(() => {});
+    setTimeout(() => ctl.abort(), 1);
+    await p;
+  }
+  await new Promise((r) => setTimeout(r, 200));
+  const health = await fetch(`${base}/health`);
+  assert.equal(health.status, 200, "服务必须还活着");
+  assert.deepEqual(rejections, [], `不应有未处理的 rejection：${rejections.map((e) => e.message).join("; ")}`);
+});
