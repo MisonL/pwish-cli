@@ -139,6 +139,7 @@ test("并发 4 跑 12 张：在飞请求不超过 4，全部产出且文件名�
 
   const payload = JSON.parse(out);
   assert.equal(payload.ok, 12);
+  assert.equal(payload.partial, 0);
   assert.equal(payload.failed, 0);
 
   const files = fs.readdirSync(outDir);
@@ -158,6 +159,7 @@ test("并发下单张失败只影响自己，其它照常产出", async (t) => {
   assert.equal(payload.total, 6);
   assert.equal(payload.failed, 1);
   assert.equal(payload.ok, 5);
+  assert.equal(payload.partial, 0);
   assert.equal(fs.readdirSync(outDir).length, 5);
 });
 
@@ -173,5 +175,6 @@ test("额度耗尽后立即停手，剩下的任务不再打服务端", async (t
   assert.ok(payload.failed >= 1, "应有失败项");
   assert.ok(payload.skipped > 0, `应有跳过的任务，实际 skipped=${payload.skipped}`);
   assert.ok(api.stats.tasks < 12, `额度耗尽后不该继续建任务，实际建了 ${api.stats.tasks} 个`);
-  assert.ok(payload.skipped + payload.ok + payload.failed === 12, "总数应该闭合");
+  // 三类互斥（partial 单列），加上跳过要等于总数
+  assert.equal(payload.ok + payload.partial + payload.failed + payload.skipped, 12, "总数应该闭合");
 });

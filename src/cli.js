@@ -962,19 +962,16 @@ export function collectInputs(parts) {
     const abs = path.resolve(file);
     let key = abs;
     try {
-      // 用 inode 做键而不是路径：大小写不敏感的文件系统（macOS APFS / Windows NTFS）
-      // 上 `Foo.jpg` 与 `foo.JPG` 是同一个文件，硬链接也是同一个 inode。
-      // 以前用 realpath 当键，这两种情况都会被当成两张图 → 上传两次、扣两次额度。
-      const st = fs.statSync(abs);
-      // 有的文件系统（部分 FAT/exFAT、某些网络盘）ino 恒为 0：那时所有文件
-      // 都会得到同一个键，目录里只会处理第一张。ino=0 时退回 realpath。
-      key = st.ino === 0 ? fs.realpathSync(abs) : `${st.dev}:${st.ino}`;
+      // 只认「真实路径」，不要用 inode 当键：
+      //  - 部分 FAT/exFAT、网络盘 ino 恒为 0 → 所有文件同键，目录里只处理第一张
+      //  - Windows NTFS 的 FileID 是 64 位，Node 用 double 承载会丢精度，
+      //    不同文件可能算出同一个 ino → 真实发生过「12 张只建了 11 个任务」
+      // realpath 在大小写不敏感的文件系统上会归一到磁盘上的实际大小写，
+      // 所以 `Foo.jpg` 与 `foo.JPG` 仍判为同一个文件；代价是硬链接会被算两次
+      // （少见，且用户显式写两个路径时按两次处理也说得过去）。
+      key = fs.realpathSync(abs);
     } catch {
-      try {
-        key = fs.realpathSync(abs);
-      } catch {
-        /* 已存在性检查在前面，realpath 失败就退回 resolve 结果 */
-      }
+      /* 已存在性检查在前面；realpath 失败就退回 resolve 结果 */
     }
     if (seen.has(key)) return;
     seen.add(key);

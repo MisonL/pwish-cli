@@ -8,6 +8,22 @@
 
 ## [Unreleased]
 
+## [0.33.2] - 2026-12-03
+
+Windows CI 红了，查出 0.33.1 里的一个真 bug。
+
+### Fixed
+
+- **去重键用 inode，Windows 上会误合并不同文件**：NTFS 的 FileID 是 64 位，
+  Node 用 double 承载会丢精度，两个不同文件可能算出同一个 ino。
+  Windows CI 上表现是「12 张图只建了 11 个任务」——**一张图被静默丢掉**。
+  去重改为只用 `realpath`（大小写不敏感由 realpath 自身归一，不需要 inode）
+
+### Tests
+
+- 375 → **376**：新增「ino 撞车时不能合并」的回归用例；
+  并发压测的总数闭合断言改为 `ok + partial + failed + skipped`
+
 ## [0.33.1] - 2026-12-03
 
 0.33.0 的回修 + 登录链路自审。

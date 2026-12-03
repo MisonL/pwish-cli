@@ -256,6 +256,28 @@ test("下载重试只对可重试错误生效（地址不合法/404 不该等三
   assert.equal(isRetryableDownloadError({ status: 403 }), false);
 });
 
+test("去重不依赖 inode：ino 撞车（Windows NTFS 64 位 FileID 丢精度）时不会静默丢图", async () => {
+  // 真实事故：Windows CI 上 12 张图只建了 11 个任务——两个文件的 ino 被算成同一个。
+  // 现在去重键只用 realpath，inode 再怎么撞也不影响。
+  const { collectInputs } = await import("../src/cli.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-ino-same-"));
+  for (const n of ["a.png", "b.png"]) {
+    fs.writeFileSync(path.join(dir, n), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  }
+  const realStat = fs.statSync;
+  // 所有文件报同一个 ino，模拟精度丢失
+  fs.statSync = (p, ...rest) => {
+    const st = realStat(p, ...rest);
+    return typeof p === "string" && p.endsWith(".png") ? { ...st, ino: 12345, isFile: () => true } : st;
+  };
+  try {
+    assert.equal(collectInputs([dir]).length, 2, "ino 相同也不能合并");
+  } finally {
+    fs.statSync = realStat;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("ino 恒为 0 的文件系统上，目录里的图不会被当成同一张", async () => {
   // 部分 FAT/exFAT/网络盘 ino 恒为 0：以前所有文件得到同一个去重键 →
   // 目录里只处理第一张，静默丢活
