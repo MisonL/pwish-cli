@@ -210,9 +210,12 @@ pwish detail -i ./product.jpg --selling "简约白瓷马克杯 350ml，可微波
   `pwish suite -i ./p.jpg --selling "..." --dry-run` 会打印「预计消耗 N 次（当前剩余 M 次）」，
   不上传、不建任务、不扣额度。用户问"要花多少"时用它回答，不要靠猜。
 - **批量**：`pwish batch cutout ./photos -o out/cut` 会对目录里所有图片依次跑同一个工具，
-  逐张打印成败，任一张失败不影响其它张，最后汇总 `完成 N/M`；有失败时退出码为 1。
+  逐张打印成败，任一张失败不影响其它张，最后汇总 `完成 N/M`。
+  **退出码分三种**：某项整体失败 → 1；只出了部分图（`partial`）或下载失败 → 7；全成 → 0。
   开跑前会核对剩余额度，张数超过剩余次数会直接拦下（除非加 `--force`）。并发用
   `--concurrency 2`（默认 1，最多 4），并发越高越容易撞服务端限流。
+- **单图工具一次只吃一张**：`cutout`/`upscale`/`restore` 等给两张会直接报错（退出码 2），
+  不会静默只处理第一张。要批量就用 `pwish batch <工具> <目录>`。
 - **批量生图**：`pwish batch gen ./photos --prompt "白底商品图"` 给每张图各生成一张，整批共用一个会话。
   `--prompt-file` 每行对应一张（顺序按文件名排序），只写 1 行则会复用到所有图；条数对不上会直接报错。
   批量生图按「张数 × --n」核对模型额度。
@@ -278,7 +281,7 @@ pwish queue                       # 服务端队列状态
 | `INVALID_WORDS` / `IMAGE_POLICY_VIOLATION` | 提示词/图片违规。**改写提示词**（去掉品牌名、真人明星、敏感词），不要原样重试 |
 | `SENSITIVE_IMAGE` | 参考图被判敏感，换一张图 |
 | `UNAUTHORIZED` / 退出码 3 | 登录态过期 → 重新 `pwish login` |
-| 退出码 7 | 部分成功：有任务失败或下载失败。**看输出里的 URL**（额度已消耗，别重复生成）；`--json` 读 `downloadsFailed`。`history --all` 翻页中途失败也是 7，已取到的条目在 `items` 里，`error.page` 指出断在哪页 |
+| 退出码 7 | 部分成功：有任务失败或下载失败，**或 `batch` 里有项只出了一部分图**。**看输出里的 URL**（额度已消耗，别重复生成）；`--json` 读 `downloadsFailed`，`batch` 还要看 `partial`（>0 表示有项没拿全）。`history --all` 翻页中途失败也是 7，已取到的条目在 `items` 里，`error.page` 指出断在哪页 |
 | 等待超时（退出码 1） | 任务还在排队：用 `pwish task <id>` 或 `pwish queue` 看，别重复提交 |
 | `gen -n N` 中途建任务失败 | 前面已建的任务**不会丢**：CLI 会继续等它们并下载，`--json` 的 `taskIds` 给出全部 id（额度已扣，别重跑） |
 | `task` / `download` 报「未找到」 | 任务详情超过 1 小时就没了。先 `pwish history` 找会话，再 `pwish show <会话id>` 或 `pwish download <会话id>` |

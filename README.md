@@ -40,7 +40,7 @@ pwish suite -i ./mug.jpg --selling "白瓷马克杯 350ml" --scenes main,selling
 | **成本预估** | `--dry-run` 只报告计划与预计消耗，不上传、不建任务、不扣额度 |
 | **结果管理** | 任务查询、历史会话、队列状态、过期链接重下 |
 | **零依赖** | 只用 Node 内置模块，运行时依赖 0 个 |
-| **小体积** | npm 包约 144 kB（截图留在仓库不进包，CI 有体积上限守卫） |
+| **小体积** | npm 包约 145 kB（截图留在仓库不进包，CI 有体积上限守卫） |
 
 ## 安装
 
@@ -105,7 +105,7 @@ npm i -g pwish-cli@latest        # 手动升级
 ```bash
 npm run verify   # = check + format:check + test + pack:size（与 CI 四步一致）
 npm run check    # 自检：语法 / 未使用 import / 硬编码凭证 / 输出层规范
-npm test         # node --test，382 个用例
+npm test         # node --test，384 个用例
 npm run test:watch
 ```
 
@@ -255,7 +255,7 @@ CLI 只做两件事：把非 0 视为可用、把 0 视为不可用（不扣次�
 | 2 | 参数或用法错误（未知命令、未知选项、缺必填参数、非法枚举值、0 字节/超 20MB 文件、额度预检拦截） |
 | 3 | 未登录 / 登录态失效（`PWISH_TOKEN` 无效） |
 | 4 | 功能预留未实现（`video` / `shadow` / `collage` / `batch suite` / `batch detail`），调用会说明卡点与替代方案 |
-| 7 | 部分成功：**`gen` 部分张失败**，**或**结果已生成但下载失败（此时会打印 URL，`--json` 带 `downloadsFailed`），**或** `history --all` 翻页中断但已取到的条目已保留（`--json` 带 `error.page`）。注意 `batch` 有项失败是 **1** 不是 7 |
+| 7 | 部分成功：**`gen` 部分张失败**；**或**结果已生成但下载失败（打印 URL，`--json` 带 `downloadsFailed`）；**或** `batch` 里有项**部分成功**（`--json` 的 `partial`，例如 `-n 3` 出 1 张坏 2 张）；**或** `history --all` 翻页中断但已取到的条目已保留（`--json` 带 `error.page`）。注意 `batch` 里某项**整体失败**是 **1** 不是 7 |
 
 ### 错误码（`--json` 的 `error.code`）
 
@@ -287,8 +287,9 @@ pwish help --json | jq '.errorCodes.NO_SELLING'
 需要全量额度明细时仍可用 `pwish quota --json`。
 
 部分失败不是 `error` 信封，而是各自的正常载荷加非 0 退出码：
-`task <id>` 找不到时是 `[{taskId, found:false}]`，`batch` 有失败项时是 `{total, ok, failed, results}`，
-`gen -n` 中途建单失败时 `taskIds` 会带出已提交的任务。解析时按命令区分。
+`task <id>` 找不到时是 `[{taskId, found:false}]`；`batch` 是
+`{total, ok, partial, failed, skipped, results}`——三类互斥且与 `skipped` 之和等于 `total`，
+**别只看 `ok` 就当全成了**；`gen -n` 中途建单失败时 `taskIds` 会带出已提交的任务。解析时按命令区分。
 
 ## 命令
 

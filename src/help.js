@@ -398,7 +398,8 @@ ${cyan}预留（尚未实现/未验证，调用会说明卡点与替代方案）
 ${cyan}其他
   pwish models                  列出模型/比例/清晰度
   pwish skill --install         安装 agent skill
-  --timeout <秒> 只影响「等待生成/处理」的上限（默认 300s，套图/详情图 900s），
+  --timeout <秒> 「等待生成/处理」的上限（默认 300s，套图/详情图 900s）。
+                套图/详情图也会用同一上限约束「AI 写提示词」那一步；
                 不含上传与下载耗时
   --no-download  只生成不落盘：单图与 gen 打印 URL，download 也只给 URL
   全局：--json 机器可读输出   --out/-o 输出目录（默认 out/，可用 PWISH_OUT 覆盖）

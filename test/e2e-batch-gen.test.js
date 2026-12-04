@@ -207,3 +207,20 @@ test("batch gen 支持目录与单文件混传，且不重复处理", async (t) 
   const creates = api.calls.filter((c) => c.method === "POST" && c.path.endsWith("/tasks/login/image-messages"));
   assert.equal(creates.length, 2, "重复文件不应被处理两次");
 });
+
+test("batch gen -n 2 时一张成一张败：partial 计入退出码 7，不算 ok", async (t) => {
+  // 出图成功但只拿到部分张，以前会被记成「整条成功」、退出码 0
+  const { photos, outDir } = workspace(t, ["only.png"]);
+  const api = fakeService({ failFor: (id) => id === "task-2" });
+  setFetch(api.impl);
+
+  const { code, out } = await runCLI(["batch", "gen", photos, "--prompt", "一只杯子", "-n", "2", "-o", outDir, "--json"]);
+  assert.equal(code, 7, `部分成功应为 7，实际 ${code}\n${out}`);
+
+  const payload = JSON.parse(out);
+  assert.equal(payload.total, 1);
+  assert.equal(payload.ok, 0, "只出了一部分图不能算 ok");
+  assert.equal(payload.partial, 1, "应记一项部分成功");
+  assert.equal(payload.failed, 0);
+  assert.equal(payload.ok + payload.partial + payload.failed + payload.skipped, payload.total, "总数应闭合");
+});
