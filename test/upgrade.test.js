@@ -265,3 +265,26 @@ test("registry 给的版本号不是 semver 时不触发安装", async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("后台升级的日志落在配置目录里（stdio 不能丢进黑洞）", async () => {
+  const { upgradeLogPath } = await import("../src/upgrade.js");
+  const saved = process.env.PWISH_CONFIG_DIR;
+  process.env.PWISH_CONFIG_DIR = "/tmp/pwish-log-probe";
+  try {
+    assert.equal(upgradeLogPath(), "/tmp/pwish-log-probe/upgrade.log");
+  } finally {
+    if (saved === undefined) delete process.env.PWISH_CONFIG_DIR;
+    else process.env.PWISH_CONFIG_DIR = saved;
+  }
+});
+
+test("源码里没有未定义的 CONFIG_DIR 引用（check.js 只查语法，查不出作用域）", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const src = fs.readFileSync(path.join(import.meta.dirname, "../src/upgrade.js"), "utf8");
+  // 只认「裸的」CONFIG_DIR：PWISH_CONFIG_DIR 是环境变量，不算
+  const bare = [...src.matchAll(/(?<![A-Z_])CONFIG_DIR(?![A-Z_])/g)];
+  if (!bare.length) return;
+  const defined = /(?:const|let|var|function)\s+CONFIG_DIR\b/.test(src);
+  assert.ok(defined, "CONFIG_DIR 被引用了但本文件没有定义（运行到那行才会 ReferenceError）");
+});

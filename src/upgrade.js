@@ -148,6 +148,27 @@ async function fetchLatest(fetchImpl) {
   return typeof body.version === "string" ? body.version : null;
 }
 
+
+/** 与 config.js 保持同一套目录解析：Windows 上通常只有 USERPROFILE，读 HOME 会落到当前目录。 */
+function configDir() {
+  return process.env.PWISH_CONFIG_DIR || path.join(os.homedir(), ".config", "pwish");
+}
+
+/** 后台升级的日志：每次覆盖写，装失败时用户能查原因。 */
+export function upgradeLogPath() {
+  return path.join(configDir(), "upgrade.log");
+}
+
+function openUpgradeLog() {
+  try {
+    fs.mkdirSync(configDir(), { recursive: true, mode: 0o700 });
+    return fs.openSync(upgradeLogPath(), "w", 0o600);
+  } catch {
+    // 打不开就退回丢弃输出，别让升级本身因此失败
+    return "ignore";
+  }
+}
+
 /**
  * 后台安装。返回「能不能启动 npm」——安装本身的成败在子进程里，这里不等待。
  * 必须监听 `error`：没有 npm（精简镜像、PATH 被改）时 spawn 会异步抛错，
@@ -167,13 +188,16 @@ function installDetached(version) {
       }
       // 不再用 shell:true 拼命令：参数作为独立实参传给 cmd.exe，版本号已过 semver 校验
       const { cmd, args } = installCommand(process.platform, version);
+      // 子进程要脱离父进程活着，所以日志用 fd 而不是流：父进程退出后 fd 仍有效
+      const logFd = openUpgradeLog();
       const child = spawn(cmd, args, {
         detached: true,
         // npm 的报错要能看到才诊断得了；写日志文件而不是丢弃。
         // 以前 stdio:"ignore" + 只看 spawn 事件：npm 因权限不足（sudo 装的全局包）
         // 或文件占用而退出非 0 时，CLI 仍然报「已在后台升级」，还把这个版本
         // 记进 attemptedFor，之后再也不重试——用户永远等不到新版本。
-        stdio: ["ignore", "ignore", "ignore"],
+        // 装到日志里而不是丢进黑洞：后台升级失败时用户至少能查一眼原因
+        stdio: ["ignore", logFd, logFd],
         // 不要把 PWISH_TOKEN 之类的凭据交给「从网络拉包并执行安装脚本」的子进程
         env: childEnv(),
         windowsHide: true, // Windows 上不要弹出黑色控制台窗口
@@ -265,8 +289,5 @@ export async function runUpgradeCheck({
 }
 
 export function defaultCacheFile() {
-  // 与 config.js 保持同一套目录解析；用 os.homedir() 而不是 HOME，
-  // 因为 Windows 上通常只有 USERPROFILE，直接读 HOME 会退到当前目录
-  const dir = process.env.PWISH_CONFIG_DIR || path.join(os.homedir(), ".config", "pwish");
-  return path.join(dir, "update.json");
+  return path.join(configDir(), "update.json");
 }

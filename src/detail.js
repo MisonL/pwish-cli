@@ -39,10 +39,14 @@ export async function planDetailPrompts(
     size,
     source_resource_ids: resourceIds,
   };
-  const res = await client.request("tasks/login/suite/prompt", { method: "POST", body, timeout: 90_000 });
+  // 请求本身给个较短上限；整体等待以调用方的 --timeout 为准，
+  // 否则用户设 --timeout 60 也要等满固定的 90 秒
+  const requestTimeout = Math.min(90_000, timeoutMs);
+  const res = await client.request("tasks/login/suite/prompt", { method: "POST", body, timeout: requestTimeout });
   const taskId = res.data?.task_id;
   if (!taskId) throw new Error(`详情图提示词任务创建失败：${JSON.stringify(res.data).slice(0, 200)}`);
-  const data = await pollTask(async () => (await client.request(`tasks/login/suite/prompt/${taskId}`, { timeout: 60_000 })).data,
+  const data = await pollTask(
+    async () => (await client.request(`tasks/login/suite/prompt/${taskId}`, { timeout: Math.min(60_000, timeoutMs) })).data,
     { timeoutMs, intervalMs: 2500 },
   );
   return { taskId, prompts: data.prompts || {}, raw: data };

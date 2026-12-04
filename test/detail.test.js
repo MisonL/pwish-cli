@@ -38,3 +38,23 @@ test("detailImagesOf 兼容没有 items 的平铺结果", () => {
   assert.deepEqual(Object.keys(out), ["unknown"]);
   assert.equal(out.unknown[0].url, "https://cdn.example.com/a.png");
 });
+
+test("详情图 --timeout 同样限制写提示词的那次请求", async () => {
+  const { planDetailPrompts } = await import("../src/detail.js");
+  const seen = [];
+  const client = {
+    async request(path, opts = {}) {
+      seen.push({ path, timeout: opts.timeout });
+      if (opts.method === "POST") return { data: { task_id: "t1" } };
+      return { data: { state: 1, progress: 100, prompts: { poster: "x" } } };
+    },
+  };
+  await planDetailPrompts(client, {
+    resourceIds: ["r1"],
+    sellingPoints: "杯子",
+    scenes: ["poster"],
+    timeoutMs: 5000,
+  });
+  assert.equal(seen[0].timeout, 5000, "建提示词任务那次请求应受 --timeout 约束");
+  assert.ok(seen.every((x) => !x.timeout || x.timeout <= 90_000), "没有一处该超过 90 秒");
+});

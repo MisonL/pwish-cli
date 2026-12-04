@@ -8,6 +8,26 @@
 
 ## [Unreleased]
 
+## [0.34.1] - 2026-12-04
+
+把剩下 11 个模块也交给 codex，补完覆盖。查出 3 条，其中一条是**上一版留在源码里的
+`ReferenceError`**。
+
+### Fixed
+
+- **`upgrade.js` 里引用了未定义的 `CONFIG_DIR`**：我加升级日志时直接用了这个标识符，
+  但该文件里只有 `PWISH_CONFIG_DIR` 环境变量，没有 `CONFIG_DIR` 常量。
+  `check.js` 只做语法检查、测试也没走到那条分支，**要等用户真的触发后台升级才炸**。
+  新增作用域守卫用例（裸 `CONFIG_DIR` 引用必须有定义）
+- **后台升级的输出被丢进黑洞**：`stdio: "ignore"` 让 npm 权限不足/文件占用这类失败
+  无迹可查。现在写进 `<配置目录>/upgrade.log`（0600，每次覆盖）
+- **`detail` 的 `--timeout` 不限制「AI 写提示词」请求**：固定 90s / 60s，
+  用户设 `--timeout 5` 仍要等满 90 秒。与上一版对 `suite` 的修法一致，改为跟着 `--timeout` 收
+
+### Tests
+
+- 378 → **382**（升级日志路径、作用域守卫、suite/detail 的 timeout 透传）
+
 ## [0.34.0] - 2026-12-04
 
 补齐登录链路（`auth-server.js` / `login-page.js`）的审查 —— 这是此前唯一没被 codex 覆盖的两个文件。
