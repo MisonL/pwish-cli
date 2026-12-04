@@ -214,7 +214,10 @@ test("batch gen -n 2 时一张成一张败：partial 计入退出码 7，不算 
   const api = fakeService({ failFor: (id) => id === "task-2" });
   setFetch(api.impl);
 
-  const { code, out } = await runCLI(["batch", "gen", photos, "--prompt", "一只杯子", "-n", "2", "-o", outDir, "--json"]);
+  // 必须走 withEnv：否则本地靠 ~/.config 里的真实登录态能过，CI 上直接 NO_TOKEN
+  const { code, out } = await withEnv(() =>
+    runCLI(["batch", "gen", photos, "--prompt", "一只杯子", "-n", "2", "-o", outDir, "--json"]),
+  );
   assert.equal(code, 7, `部分成功应为 7，实际 ${code}\n${out}`);
 
   const payload = JSON.parse(out);

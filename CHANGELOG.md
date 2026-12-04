@@ -8,6 +8,24 @@
 
 ## [Unreleased]
 
+## [0.34.4] - 2026-12-04
+
+0.34.3 的 CI 红了：一条新用例在本地靠开发者 `~/.config/pwish/config.json` 的真实登录态
+跑过，推到干净环境直接 NO_TOKEN。
+
+### Fixed
+
+- **测试套件不再依赖本机登录态**：`test/setup.js` 在加载业务代码前把
+  `PWISH_CONFIG_DIR` 指到临时目录、清掉 `PWISH_TOKEN`，本地跑等于 CI 跑。
+  `npm test` 与 `npm run test:watch` 都带上它；确实需要真实配置的用例
+  自己覆盖环境变量即可（`PWISH_TEST_KEEP_CONFIG=1` / `PWISH_TEST_KEEP_TOKEN=1` 是逃生门）
+- 触发问题的那条用例补上 `withEnv`
+
+### Tests
+
+- 384 → **385**：新增「无登录态时 `gen` 抛 `NO_TOKEN`」的探针，钉住隔离本身有效
+  （去掉 setup 这条就会红）
+
 ## [0.34.3] - 2026-12-04
 
 收尾：把 0.33.0 以来改过的行为补进文档，并补上「部分成功」在批量工具路径的用例。
