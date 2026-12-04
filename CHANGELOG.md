@@ -8,6 +8,22 @@
 
 ## [Unreleased]
 
+## [0.34.6] - 2026-12-04
+
+0.34.5 拆分文档时留下的三处断链/漏项。
+
+### Fixed
+
+- `docs/limits.md` 的「见上文『场景』」指向已不存在的章节，改成链到 `docs/models.md`
+- `docs/install.md` 补上「自动升级」小节：README 的文档索引写着「安装与升级」，
+  但升级内容原在独立的 `docs/upgrade.md` 里，索引没指向它。合并成一篇后索引与文件一一对应
+- `docs/development.md` 的源码文件表补全 9 个缺失文件（`config` `detail` `filename`
+  `imagebytes` `net` `planned` `quota` `tools` `upgrade`）与三个 `scripts/`
+
+### Changed
+
+- `docs/` 从 12 篇收敛到 11 篇，与 README 索引行数一致
+
 ## [0.34.5] - 2026-12-04
 
 按全局标准调整仓库结构：README 从 598 行降到 114 行，细节移入 `docs/`；补项目级 `AGENTS.md`。

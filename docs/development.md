@@ -28,9 +28,21 @@ OAuth 形态的一次性授权码、同源/Host 防护、跨进程原子落盘�
 | `src/auth-server.js` | 本机授权服务：登录页 + 一次性授权码（loopback） |
 | `src/passport.js` | 官方账号登录接口客户端（扫码 / 密码） |
 | `src/login-page.js` | 自建登录页与结果页（对齐官网视觉） |
+| `src/detail.js` | 电商详情图：按场景写提示词 → 逐模块出图 |
+| `src/tools.js` | 14 个单图工具的实现（上传 → 建任务 → 轮询 → 下载） |
+| `src/quota.js` | 会员 / 算粒 / 免费额度映射（字段语义不确定的一律显示 `—`） |
+| `src/config.js` | 配置目录、token 读写、原子落盘（目录 0700、文件 0600） |
+| `src/net.js` | HTTP 出口；测试用 `setFetch()` 注入假实现，业务代码不替换 |
+| `src/upgrade.js` | 自动升级：24 小时缓存、后台安装、失败静默、日志落配置目录 |
+| `src/filename.js` | 文件名消毒与时间戳（服务端返回的 scene/task id 不可信） |
+| `src/imagebytes.js` | 下载内容魔数校验（拦住 HTTP 200 的错误体变成「假图片」） |
+| `src/planned.js` | 预留入口的卡点说明（`video` / `shadow` / `collage`） |
 | `src/args.js` / `src/output.js` | 参数解析 / 输出与着色（stdout/stderr 分离） |
 | `src/cli.js` | 命令路由与业务编排 |
 | `scripts/check.js` | 零依赖静态自检 |
+| `scripts/format-check.js` | 行宽、缩进、行尾、末尾换行（含 `docs/` 与 `AGENTS.md`） |
+| `scripts/pack-size.js` | 包体积上限守卫 |
+| `test/setup.js` | 测试隔离：切配置目录、清 `PWISH_TOKEN` |
 | `test/` | 单元与 CLI 冒烟测试 |
 
 版本与变更记录见 `CHANGELOG.md`；许可证见 `LICENSE`（MIT + 非官方工具免责声明）。
