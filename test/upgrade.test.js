@@ -268,13 +268,18 @@ test("registry 给的版本号不是 semver 时不触发安装", async () => {
 
 test("后台升级的日志落在配置目录里（stdio 不能丢进黑洞）", async () => {
   const { upgradeLogPath } = await import("../src/upgrade.js");
+  const path = await import("node:path");
+  const os = await import("node:os");
   const saved = process.env.PWISH_CONFIG_DIR;
-  process.env.PWISH_CONFIG_DIR = "/tmp/pwish-log-probe";
+  // 不能用写死的 /tmp 路径断言：Windows 上 path.join 出来是反斜杠，CI 会红
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-up-log-"));
+  process.env.PWISH_CONFIG_DIR = dir;
   try {
-    assert.equal(upgradeLogPath(), "/tmp/pwish-log-probe/upgrade.log");
+    assert.equal(upgradeLogPath(), path.join(dir, "upgrade.log"));
   } finally {
     if (saved === undefined) delete process.env.PWISH_CONFIG_DIR;
     else process.env.PWISH_CONFIG_DIR = saved;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

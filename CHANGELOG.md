@@ -8,6 +8,14 @@
 
 ## [Unreleased]
 
+## [0.34.2] - 2026-12-04
+
+### Fixed
+
+- **0.34.1 的新用例在 Windows 上必红**：断言里写了 `/tmp/pwish-log-probe/upgrade.log`
+  这样的 POSIX 路径，而 Windows 上 `path.join` 产出反斜杠。
+  改为用 `mkdtempSync` + `path.join` 构造期望值
+
 ## [0.34.1] - 2026-12-04
 
 把剩下 11 个模块也交给 codex，补完覆盖。查出 3 条，其中一条是**上一版留在源码里的
