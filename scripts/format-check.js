@@ -35,7 +35,15 @@ const files = ["src", "bin", "test", "scripts"].flatMap((d) => {
   const dir = path.join(ROOT, d);
   return fs.existsSync(dir) ? walk(d, [".js"]) : [];
 });
-files.push("package.json", "README.md", "CHANGELOG.md", "LICENSE");
+// README 拆到 docs/ 之后，这些文档也要跟着同一套格式规则走，别成了没人管的死角
+const docsDir = path.join(ROOT, "docs");
+const docFiles = fs.existsSync(docsDir)
+  ? fs
+      .readdirSync(docsDir, { withFileTypes: true })
+      .filter((e) => e.isFile() && e.name.endsWith(".md"))
+      .map((e) => path.join("docs", e.name))
+  : [];
+files.push("package.json", "README.md", "CHANGELOG.md", "AGENTS.md", "LICENSE", ...docFiles);
 
 for (const file of files) {
   const abs = path.join(ROOT, file);

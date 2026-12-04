@@ -110,20 +110,20 @@ test("SKILL.md 提到的每条命令都在 CLI 里注册", () => {
   assert.deepEqual(unknown, [], `skill 里出现未注册的命令：${unknown.join(", ")}`);
 });
 
-test("README 与 SKILL.md 的 --size 取值都与源码一致（同一问题修两处）", () => {
+test("docs/models.md 与 SKILL.md 的 --size 取值都与源码一致（同一问题修三处）", () => {
   const sizes = arrayLiteral(cli, "GEN_SIZES");
-  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
-  const row = readme.split("\n").find((l) => l.includes("清晰度："));
-  assert.ok(row, "README 应有清晰度说明");
+  const doc = fs.readFileSync(path.join(ROOT, "docs/models.md"), "utf8");
+  const row = doc.split("\n").find((l) => l.includes("清晰度："));
+  assert.ok(row, "docs/models.md 应有清晰度说明");
   for (const size of sizes) {
-    assert.ok(row.includes(size), `README 的清晰度缺少 ${size}（源码：${sizes.join(", ")}）`);
+    assert.ok(row.includes(size), `docs/models.md 的清晰度缺少 ${size}（源码：${sizes.join(", ")}）`);
   }
 });
 
-test("README 的「已实测」清单每行都带日期，且没有未来日期", () => {
-  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+test("docs/verification.md 的「已实测」清单每行都带日期，且没有未来日期", () => {
+  const readme = fs.readFileSync(path.join(ROOT, "docs/verification.md"), "utf8");
   const start = readme.indexOf("### 已经真实验证过的部分");
-  assert.ok(start > 0, "README 应有「已经真实验证过的部分」小节");
+  assert.ok(start > 0, "docs/verification.md 应有「已经真实验证过的部分」小节");
   const section = readme.slice(start, readme.indexOf("### 欢迎协助补完", start));
   assert.ok(section.length > 0, "小节应有内容");
 
@@ -156,7 +156,7 @@ test("SKILL.md 明确标出「无成功样本」的能力，不让人误以为�
   assert.match(section, /以这次运行结果为准/, "要告诉 agent 实测优先于文档");
 });
 
-test("SKILL.md 与 README 的 --ratio 取值都不漏 970:600", () => {
+test("SKILL.md 与 docs/models.md 的 --ratio 取值都不漏 970:600", () => {
   // 这个比例是站点特有的，最容易在「只修一处」时被落下（4K 就是这么漏的）
   const ratios = arrayLiteral(models, "RATIOS");
   const skillRow = skill.split("\n").find((l) => l.includes("`-r/--ratio`"));
@@ -165,10 +165,10 @@ test("SKILL.md 与 README 的 --ratio 取值都不漏 970:600", () => {
     assert.ok(skillRow.includes(`\`${r}\``), `SKILL 的 --ratio 缺少 ${r}`);
   }
   const readmeRow = fs
-    .readFileSync(path.join(ROOT, "README.md"), "utf8")
+    .readFileSync(path.join(ROOT, "docs/models.md"), "utf8")
     .split("\n")
     .find((l) => l.includes("比例："));
-  assert.ok(readmeRow, "README 应有比例说明");
+  assert.ok(readmeRow, "docs/models.md 应有比例说明");
   for (const r of ratios) {
     assert.ok(readmeRow.includes(r), `README 的比例缺少 ${r}`);
   }

@@ -1,0 +1,33 @@
+## 错误码（`--json` 的 `error.code`）
+
+`--json` 下失败一定是 `{"error":{"code","message"}}`，`code` 是稳定契约。
+全部 60+ 个码（含义 + 该怎么做）由 CLI 自己描述，**不需要翻文档**：
+
+```bash
+pwish help --json | jq '.errorCodes.NO_SELLING'
+# { "text": "套图 / 详情图缺少卖点", "fix": "补 --selling \"产品名 + 卖点\"" }
+```
+
+`errorCodes` 与源码强制同步：新增一个抛错点却没登记说明，`npm test` 直接红。
+这样 agent 拿到任何 `code` 都能查到「重试」还是「改参数」。
+
+`--json` 模式下 stdout 只有一份 JSON，进度与提示都走 stderr，可以直接管道消费。
+**命令抛出错误时也输出 JSON**（`{"error":{"code":"NOT_FOUND","message":"…"}}`），退出码不变，脚本无需解析 stderr。
+注意 `--json=true` 与 `--json` 等价，`--` 之后的 `--json` 视为普通位置参数。
+
+**`--json` 模式下不打印额度行**（那行是给人看的），但生成类命令的 JSON 载荷里带 `quota` 字段：
+
+```json
+"quota": { "before": 10, "remain": 9, "spent": 1, "stale": false }
+```
+
+- `spent` 是前后读数差；**`stale: true` 表示站点计数没更新**，此时 `spent=0` 不代表真没扣费
+  （实测抠图/格式转换计数常驻不变），别据此断言免费
+- 覆盖 `cutout`/`batch <工具>`/`gen`/`batch gen`/`suite`/`detail`
+
+需要全量额度明细时仍可用 `pwish quota --json`。
+
+部分失败不是 `error` 信封，而是各自的正常载荷加非 0 退出码：
+`task <id>` 找不到时是 `[{taskId, found:false}]`；`batch` 是
+`{total, ok, partial, failed, skipped, results}`——三类互斥且与 `skipped` 之和等于 `total`，
+**别只看 `ok` 就当全成了**；`gen -n` 中途建单失败时 `taskIds` 会带出已提交的任务。解析时按命令区分。

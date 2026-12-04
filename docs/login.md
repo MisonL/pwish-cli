@@ -1,0 +1,63 @@
+# 登录
+
+```bash
+pwish login
+```
+
+命令会在本机 `127.0.0.1` 启动一个**自建登录页**并自动打开浏览器。视觉对齐佐糖官网登录页：
+
+| 微信扫码 | 密码登录 |
+|---|---|
+| ![微信扫码登录](https://raw.githubusercontent.com/MisonL/pwish-cli/main/docs/screenshots/login-qr.png) | ![账号密码登录](https://raw.githubusercontent.com/MisonL/pwish-cli/main/docs/screenshots/login-password.png) |
+
+支持两种方式：
+
+- **微信扫码**：页面直接展示官方生成的二维码，手机上确认即可；
+- **密码登录**：手机号或邮箱 + 密码。
+
+登录凭据只交给本机服务，由它调用官方账号接口换取登录态，密码不保存、不外传。
+拿到登录态后页面提示「授权完成」，终端自动继续。
+
+### 为什么是本机页面
+
+网页端的登录态只能由官方接口签发。为了让 CLI 也能正当地登录，本机起了一个临时授权服务，
+页面视觉与佐糖官网登录页一致（品牌紫蓝渐变、白卡片、相同输入框规格），
+底层复用官方登录接口，不接触任何第三方：
+
+1. `pwish login` 起服务，生成一次性 `state`，打开授权页；
+2. 用户在页面上登录 → 本机服务调用官方接口换取 `api_token`；
+3. 服务签发一次性授权码（60 秒、单次使用），页面跳回 `/callback`；
+4. CLI 校验 `state` 后收下 token，写入配置。
+
+### 其他入口
+
+| 命令 | 场景 |
+|---|---|
+| `pwish login --no-open` | 不自动开浏览器，只打印授权链接（远程/SSH） |
+| `pwish login --port 8765` | 指定回环端口（默认随机） |
+| `pwish login --token 'v2,...'` | CI / 无浏览器环境直接给 token |
+| `pwish whoami` / `pwish quota` / `pwish logout` | 账号 / 额度 / 退出 |
+
+安全设计：
+- 只 `listen` 在 `127.0.0.1`，校验 `Host` 头，防 DNS rebinding；
+- `state` 一次性、随机 22 位；二维码、轮询、密码登录、token 回传四个接口都必须带匹配的 `state`；
+- 这四个接口还要求 **`User-Agent` 与打开登录页的浏览器一致**，凭据只交接一次（第二次 409），
+  二维码轮询 800ms 节流；`/health` 不回显 `state`。本机其他进程即使读到页面拿到 `state` 也换不到 token；
+- 授权码一次性、60 秒过期；`token` 走 POST body，登录完成后再以 `Authorization` 头发请求；
+- 密码只在一次请求里透传给官方接口，不落盘；
+- 凭证存 `~/.config/pwish/config.json`，目录 `0700`、文件 `0600`（先写临时文件再 rename，避免 0644 窗口期）；
+- 结果地址只允许 `*.aliyuncs.com` / `*.aoscdn.com` / `*.picwish.cn` 的 https 链接，
+  上传授权域名必须是阿里云 OSS，避免服务端返回的地址把请求带到别处。
+
+环境变量：
+
+| 变量 | 作用 |
+|---|---|
+| `PWISH_TOKEN` | 临时覆盖 token |
+| `PWISH_OUT` | 默认输出目录 |
+| `PWISH_API_BASE` | 覆盖接口域名（默认 `https://aw.aoscdn.com/app/picwish`） |
+| `PWISH_PASSPORT_BASE` | 覆盖账号登录接口域名 |
+| `PWISH_CONFIG_DIR` | 覆盖配置目录 |
+| `PWISH_DEBUG` | 出错时打印原始响应/堆栈 |
+| `PWISH_QUIET` | 等价于 `--quiet`：只输出结果行 |
+| `NO_COLOR` / `FORCE_COLOR` | `NO_COLOR=1` 关颜色（管道里默认也不出转义码）；`FORCE_COLOR=1` 强制彩色 |
