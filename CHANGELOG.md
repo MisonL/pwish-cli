@@ -3,10 +3,32 @@
 本项目所有重要变更均记录于此。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-
 更早的版本（0.1.0 – 0.23.2）在 [CHANGELOG-archive.md](./CHANGELOG-archive.md)，保留完整历史但不进 npm 包（当前版本记录已占包体积的一半以上）。
 
 ## [Unreleased]
+
+## [0.34.7] - 2026-12-05
+
+按全局标准复核一遍：changelog 分类、README 首屏、仓库元数据、单一来源。
+
+### Changed
+
+- **CHANGELOG 分类收敛到 Keep a Changelog 六类**：0.34.3 起的 `### Tests` / `### Docs` /
+  `### Gates` / `### Refactored` 与带括号后缀的 `### Fixed（…）` 全部归并成标准分类，
+  同段内重复标题已合并。更早版本保持原样（历史记录不重写）
+- **README 首屏补「一行期望输出」**：`pwish --version` 与 `gen` 现在带注释形式的示例输出，
+  版本用 `<version>` 占位避免每次发版都要改
+- **README 的提示块改用 GitHub 原生语法**（`> [!WARNING]`），不再是一行普通引用
+- **README 的「验证状态」不再抄 `docs/verification.md` 的清单**：同一份内容维护两处必然漂移，
+  现在只留一句话摘要和链接
+- **仓库元数据补齐**：Topics 8 个、homepage 指向 npm 页；`docs/screenshots/social-preview.png`
+  是 1280×640 的社交预览图（GitHub 没有对应 API，需在 Settings 手动上传）
+- **发布流程只留一份**：`VERSIONING.md` 是唯一来源（补上「从 registry 装一遍验证」
+  「建 GitHub Release」「确认四个 CI job」三步），`AGENTS.md` 改成链接过去并只留三条补充
+
+### Fixed
+
+- `AGENTS.md` 说 `check-version.js` 校验 `VERSIONING.md`，实际并不校验；改成它真正做的三件事
 
 ## [0.34.6] - 2026-12-04
 
@@ -42,8 +64,6 @@
 
 - README 里的 `docs/` 链接改成 GitHub 绝对地址：npm 页面不重写相对链接，而 `docs/` 不进包
 
-### Tests
-
 - 三条断言 README 内容的用例改为读 `docs/models.md` / `docs/verification.md`，
   测试跟着文档走而不是把文档钉在原地
 
@@ -60,7 +80,7 @@
   自己覆盖环境变量即可（`PWISH_TEST_KEEP_CONFIG=1` / `PWISH_TEST_KEEP_TOKEN=1` 是逃生门）
 - 触发问题的那条用例补上 `withEnv`
 
-### Tests
+### Changed
 
 - 384 → **385**：新增「无登录态时 `gen` 抛 `NO_TOKEN`」的探针，钉住隔离本身有效
   （去掉 setup 这条就会红）
@@ -76,8 +96,6 @@
     和 `{total, ok, partial, failed, skipped, results}`
   - SKILL 补「单图工具一次只吃一张，给两张直接报错」和批量的三种退出码
   - `pwish help` 的 `--timeout` 说明补上「套图/详情图也用它约束 AI 写提示词那一步」
-
-### Tests
 
 - 382 → **384**：`batch <工具>` 某项只落盘部分图 → `partial: 1`、`ok: 0`、退出码 7
   （此前只有批量生图那条路径被覆盖）

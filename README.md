@@ -14,11 +14,18 @@
 
 ```bash
 npm i -g pwish-cli
+pwish --version
+# pwish <version>
+
 pwish login                                   # 本机登录页，微信扫码或账号密码
 pwish gen "白底商品图，柔和影棚光" -i ./mug.jpg   # 出图并自动下载
+# ✓ 完成 1/1 张  会话: <id>
+#   out/2026-12-04T18-30-12-345-task1a2b3c4d.png (312 KB)
+
 pwish suite -i ./mug.jpg --selling "白瓷马克杯 350ml" --scenes main,selling
 ```
 
+> [!WARNING]
 > 非官方工具：账户额度的消耗、图片水印与内容合规规则由佐糖账号与站点政策决定。
 
 ## 能做什么
@@ -94,14 +101,13 @@ pwish history / show / task / download # 历史与重下
 
 ## 验证状态
 
-功能按「有没有真实成功样本」分级，**不要默认都能用**：
+功能按「有没有真实成功样本」分三级：真跑通过（附实测日期）、无成功样本、仅本地验证。
+**不要默认都能用**——`suite` / `detail` 在免费账号上必被算粒拦下，`video` / `shadow` / `collage`
+是预留入口。
 
-- **真跑通过**（附实测日期）：抠图、变清晰、高清修复、白底、换背景、去水印、去杂物、上色、
-  格式转换、图片翻译、去褶皱、幽灵模特、平铺图、`batch gen`
-- **无成功样本**：`suite` / `detail`（免费账号必失败）、`video` / `shadow` / `collage`（预留入口）
-- **仅本地验证**：`batch <工具>` 的线上批量
-
-详细清单与补完条件见 [验证状态](https://github.com/MisonL/pwish-cli/blob/main/docs/verification.md)。如果你有算粒充足的账号，欢迎帮忙补验。
+完整清单、每个功能的实测日期与补完条件见
+[验证状态](https://github.com/MisonL/pwish-cli/blob/main/docs/verification.md)（唯一来源，
+别在这里再抄一份）。如果你有算粒充足的账号，欢迎帮忙补验。
 
 ## 参与
 

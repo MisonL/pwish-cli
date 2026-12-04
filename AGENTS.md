@@ -25,7 +25,7 @@ npm run verify   # = check + format:check + test + pack:size，与 CI 四步一�
 ```
 
 - `scripts/check.js` 静态自检：语法、未使用 import、硬编码凭证、输出层规范
-- `scripts/check-version.js`：`package.json` / `VERSIONING.md` / changelog 版本一致
+- `scripts/check-version.js`：CHANGELOG 有当前版本的非空段落、README 的测试数不是瞎写的、`engines.node` 下界够用
 - `scripts/format-check.js`：行宽 140（中文按 2 列）、无 tab、LF、末尾换行
 - `scripts/pack-size.js`：包体积上限 300 kB
 
@@ -37,23 +37,12 @@ npm run verify   # = check + format:check + test + pack:size，与 CI 四步一�
 
 ## 发布
 
-标准顺序，任何一步失败就停：
+流程只有一份：`VERSIONING.md` 的「发布流程」。这里只补三条它没写的：
 
-```bash
-npm run verify
-# 更新 CHANGELOG.md（Keep a Changelog 分类）与 README/SKILL 里受影响的描述
-npm version <x.y.z> --no-git-tag-version
-git add -A && git commit -m "fix: ...（x.y.z）"
-git tag -a vX.Y.Z -m "pwish-cli X.Y.Z"
-git push origin main && git push --tags
-npm publish
-gh release create vX.Y.Z --title "vX.Y.Z" --notes-file <changelog 摘录>
-npm i -g pwish-cli@X.Y.Z           # 从 registry 装一遍验证
-cp -R skill/pwish/. ~/.agents/skills/pwish/   # skill 与包内的一致
-```
-
-发布后盯 CI：Ubuntu × Node 20/22/24 + windows-latest 四个 job 全绿才算完。
-Windows 任务必跑——路径分隔符、`npm.cmd`、文件权限位只有它能暴露（历史上有三次只有 Windows 红）。
+- **提交身份**用仓库配置（`git config user.email` 已是 GitHub noreply），别用 `-c user.name/-c user.email`
+  临时覆盖成 `lead@local` 之类——历史上有 123 个提交是这个身份
+- **Windows CI 必须绿**：历史上有三次只有 Windows 红，Ubuntu 全绿掩盖了问题
+- **Release 说明别贴 commit 列表**：写清这版有什么、修了什么、怎么升级
 
 ## 文档结构
 
