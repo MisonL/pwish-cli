@@ -223,7 +223,7 @@ export function startAuthServer({
         }
         // 首次设定后不再改写：否则任何拿到 state 的本机进程都能把自己的 UA 绑上去
         if (pageUA === null) pageUA = String(req.headers["user-agent"] || "");
-        sendHtml(200, renderLoginPage({ origin, state }));
+        sendHtml(200, renderLoginPage({ state }));
         return;
       }
 

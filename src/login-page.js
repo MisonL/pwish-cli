@@ -99,7 +99,7 @@ function jsLiteral(value) {
     .replace(/\u2029/g, "\\u2029");
 }
 
-export function renderLoginPage({ origin, state }) {
+export function renderLoginPage({ state }) {
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -148,11 +148,25 @@ export function renderLoginPage({ origin, state }) {
 
 <script>
 (function () {
-  var ORIGIN = ${jsLiteral(origin)};
   var STATE = ${jsLiteral(state)};
+  // 用相对路径请求：页面可能通过 127.0.0.1 或 localhost 打开，相对路径两边都对。
+  // 以前还注入了一个 ORIGIN 变量却从未使用，白多一处注入面
   var hintEl = document.getElementById("hint");
   var qrImg = document.getElementById("qr");
   var pollTimer = null;
+  // 代次：每次 loadQr 自增。旧请求回来时如果代次已变，就丢弃它的结果——
+  // 否则「刷新二维码」时在飞的那个 .then 会再起一个轮询，两个轮询并发调 finish，
+  // 一次性 token 被兑换两次，成功还可能被随后回来的失败响应覆盖
+  var gen = 0;
+
+  /* 统一读响应：非 2xx 也尽量把服务端的 message 取出来，
+     否则一个 500 会被 .json() 之外的失败掩盖成「连接中断」，用户不知道该干嘛 */
+  function readJson(r) {
+    return r.json().catch(function () { return {}; }).then(function (j) {
+      if (!r.ok && !j.message) j.message = "本机服务返回 " + r.status;
+      return j;
+    });
+  }
 
   function hint(msg, ok) {
     hintEl.textContent = msg || "";
@@ -166,7 +180,7 @@ export function renderLoginPage({ origin, state }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ token: token, state: STATE })
     })
-      .then(function (r) { return r.json(); })
+      .then(readJson)
       .then(function (j) {
         if (j.redirect) location.href = j.redirect;
         else hint(j.message || "授权失败");
@@ -189,30 +203,34 @@ export function renderLoginPage({ origin, state }) {
 
   function loadQr() {
     stopPolling();
+    var mine = ++gen;
     hint("正在获取二维码…", true);
     fetch("/api/qrcode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state: STATE }) })
-      .then(function (r) { return r.json(); })
+      .then(readJson)
       .then(function (j) {
+        if (mine !== gen) return; // 这次请求已经过期（期间又点了刷新）
         if (!j.qrUrl) { hint(j.message || "获取二维码失败"); return; }
         qrImg.src = j.qrUrl;
         hint("");
         pollTimer = setInterval(function () {
+          if (mine !== gen) { stopPolling(); return; }
           fetch("/api/qrcode/poll", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ hashKey: j.hashKey, state: STATE })
           })
-            .then(function (r) { return r.json(); })
+            .then(readJson)
             .then(function (p) {
+              if (mine !== gen) return;
               if (p.status === "waiting") return;
               stopPolling();
               if (p.token) finish(p.token);
               else { hint(p.message || "登录失败"); }
             })
-            .catch(function () { stopPolling(); hint("轮询失败，请刷新二维码"); });
+            .catch(function () { if (mine !== gen) return; stopPolling(); hint("轮询失败，请刷新二维码"); });
         }, 2000);
       })
-      .catch(function () { hint("无法连接本机服务"); });
+      .catch(function () { if (mine !== gen) return; hint("无法连接本机服务"); });
   }
 
   document.getElementById("qr-refresh").onclick = function (e) { e.preventDefault(); loadQr(); };
@@ -231,7 +249,7 @@ export function renderLoginPage({ origin, state }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ account: account, password: password, state: STATE })
     })
-      .then(function (r) { return r.json(); })
+      .then(readJson)
       .then(function (j) {
         btn.disabled = false;
         if (j.token) finish(j.token);
