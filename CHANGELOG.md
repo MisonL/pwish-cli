@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 仓库的 Social preview 已在 Settings 里设置完成：`og:image` 现在指向
+  `repository-images.githubusercontent.com/1471515753/...`（1280×640），
+  分享链接会显示登录页预览图，不再是 GitHub 自动生成的模板
+
 ## [0.34.7] - 2026-12-05
 
 按全局标准复核一遍：changelog 分类、README 首屏、仓库元数据、单一来源。
