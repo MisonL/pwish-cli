@@ -12,6 +12,10 @@
 - 仓库的 Social preview 已在 Settings 里设置完成：`og:image` 现在指向
   `repository-images.githubusercontent.com/1471515753/...`（1280×640），
   分享链接会显示登录页预览图，不再是 GitHub 自动生成的模板
+- GitHub secret scanning 告警 #1 已标记为 wont fix：`src/passport.js` 里的
+  `wxd6d7038d8f2449ea` 是佐糖官网首页明文可见的微信**开放平台 AppID**（公开标识符，
+  出现在授权 URL 里），不是 AppSecret；本项目既没有对应密钥也没有轮换权限。
+  处置理由写在告警的 resolution comment 里，随时可重开
 
 ## [0.34.7] - 2026-12-05
 
