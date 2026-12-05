@@ -196,9 +196,16 @@ test("文档里引用的每个 --flag 解析器都认（写错选项会直接退
   const args = fs.readFileSync(path.join(ROOT, "src", "args.js"), "utf8");
   const declared = new Set([...args.matchAll(/"([a-z][a-z0-9-]*)"/g)].map((m) => m[1]));
 
+  // docs/ 里放着命令全表与示例，最容易写错选项。README 拆分前它们都在同一个文件里，
+  // 拆出去之后如果只扫 README，这些页面就成了没人校验的死角。
+  const docsDir = path.join(ROOT, "docs");
   const docs = [
     ["SKILL.md", skill],
     ["README.md", fs.readFileSync(path.join(ROOT, "README.md"), "utf8")],
+    ...fs
+      .readdirSync(docsDir)
+      .filter((f) => f.endsWith(".md"))
+      .map((f) => [`docs/${f}`, fs.readFileSync(path.join(docsDir, f), "utf8")]),
   ];
   const bad = [];
   for (const [file, text] of docs) {

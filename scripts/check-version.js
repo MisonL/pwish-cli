@@ -26,17 +26,26 @@ if (!sectionMatch) {
   if (!body) problems.push(`CHANGELOG.md 的 ${version} 段落是空的`);
 }
 
-// 2) README 必须写明测试数量，且不能明显少报（只做下限粗校验：
+// 2) 文档必须写明测试数量，且不能明显少报（只做下限粗校验：
 //    用例里有循环生成的，源码静态计数与运行器计数对不齐，硬比对会一直误报）
-const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
-const claimed = readme.match(/node --test，(\d+) 个用例/);
+//
+//    这段声明 0.34.5 从 README 搬到了 docs/development.md。当时守卫还在读 README，
+//    正则匹配不到、claimed 为 null，于是整个 if 被静默跳过——守卫自己成了摆设，
+//    谁也没发现。所以现在「找不到这段声明」也算失败，不能再靠搬家把它悄悄废掉。
+const DEV_DOC = path.join(ROOT, "docs", "development.md");
+const declared = fs.existsSync(DEV_DOC) ? fs.readFileSync(DEV_DOC, "utf8") : null;
+const claimed = declared && declared.match(/node --test，(\d+) 个用例/);
 const testFiles = fs.readdirSync(path.join(ROOT, "test")).filter((f) => f.endsWith(".test.js"));
-if (claimed) {
+if (testFiles.length === 0) problems.push("test/ 下没有测试文件");
+if (!claimed) {
+  problems.push(
+    "docs/development.md 里找不到「npm test  # node --test，N 个用例」：测试数量守卫失去了作用点",
+  );
+} else {
   const count = Number(claimed[1]);
   if (!Number.isFinite(count) || count < 100) {
-    problems.push(`README 里的测试数量看起来不对：${claimed[1]}`);
+    problems.push(`docs/development.md 里的测试数量看起来不对：${claimed[1]}`);
   }
-  if (testFiles.length === 0) problems.push("test/ 下没有测试文件");
 }
 
 // 3) engines 下界必须真的能跑（测试用了 import.meta.dirname 与 --test-timeout，都要 20.11+）
