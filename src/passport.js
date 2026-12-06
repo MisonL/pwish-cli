@@ -10,6 +10,12 @@ import { netFetch } from "./net.js";
 
 const PASSPORT_BASE = process.env.PWISH_PASSPORT_BASE || "https://gw.aoscdn.com/base/passport/v2";
 
+// 密码是明文塞在 JSON body 里发给这个地址的：允许 http:// 等于允许把密码走明文链路。
+// 覆盖入口在文档里公开，所以这里必须自己把住，别把「配置错了」放大成「凭据泄露」。
+if (!/^https:\/\//i.test(PASSPORT_BASE)) {
+  throw new Error(`PWISH_PASSPORT_BASE 必须是 https 地址（当前：${PASSPORT_BASE}）`);
+}
+
 /** 官方网页版登录使用的微信开放平台应用 id。 */
 const WECHAT_CLIENT_ID = "wxd6d7038d8f2449ea";
 

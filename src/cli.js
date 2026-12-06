@@ -87,11 +87,14 @@ async function oauthLogin(args) {
   const opened = askedNoOpen ? false : await openBrowser(auth.authorizeUrl);
   if (opened) {
     log("已在浏览器打开登录页，请用佐糖账号登录（微信扫码 或 手机号/邮箱 + 密码）。");
-    log(`链接（浏览器没自动弹出时可手动打开）：${auth.authorizeUrl}`);
+    // 浏览器已经打开了，就别再把带 state 的完整链接打到终端：state 等同登录事务标识，
+    // 它会留在终端回滚、tmux 日志、CI 日志和屏幕录制里，同机旁路进程读到就能搭车。
+    log(`如需重新打开：${cyan}pwish login --no-open${reset} 会打印一次性链接`);
   } else if (askedNoOpen) {
     // 用户主动要求不开浏览器，别说成「打不开」——那是两件事
     log("已按 --no-open 跳过自动打开，请手动访问：");
     log(`  ${auth.authorizeUrl}`);
+    log(`${dim}这条链接含一次性登录标识，别贴到公开位置或共享日志里${reset}`);
   } else {
     log("无法自动打开浏览器，请手动访问：");
     log(`  ${auth.authorizeUrl}`);

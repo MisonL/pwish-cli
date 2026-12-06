@@ -9,7 +9,7 @@ function stateOf(auth) {
   return auth.state;
 }
 
-/** 登录页必须先被打开（记录 UA），后续 /api/** 与 /session 才允许调用。 */
+/** 登录页必须先被打开（记录 UA），后续 /api/** 才允许调用。 */
 async function openPage(auth) {
   const res = await fetch(auth.authorizeUrl);
   assert.equal(res.status, 200);
@@ -38,6 +38,10 @@ test("登录页可访问且包含自建登录 UI", async (t) => {
   const res = await fetch(auth.authorizeUrl);
   assert.equal(res.status, 200);
   const html = await res.text();
+  // 页面不能再有任何「把凭据回传给服务端」的通道：注释里也不该出现那个端点名，
+  // 否则后来人照着注释就能把漏洞加回去
+  assert.ok(!html.includes("/session"), "登录页不应再引用 /session");
+  assert.match(res.headers.get("content-security-policy") || "", /default-src 'none'/, "应下发 CSP");
   // 自建登录页要素：品牌、两种登录方式、与本机服务通信
   assert.match(html, /佐糖/);
   assert.match(html, /微信扫码/);
@@ -56,26 +60,34 @@ test("state 不匹配时拒绝打开授权页", async (t) => {
   assert.equal(res.status, 400);
 });
 
-test("完整授权码流程：登录页 → session → callback → token", async (t) => {
-  const auth = await startAuthServer({ timeoutMs: 8000 });
+test("完整授权码流程：密码登录 → 服务端签发授权码 → callback → token", async (t) => {
+  const auth = await startAuthServer({
+    timeoutMs: 8000,
+    loginPassword: async ({ account, password }) => {
+      assert.equal(account, "a@b.c");
+      assert.equal(password, "pw");
+      return { token: TOKEN };
+    },
+  });
   t.after(() => auth.close());
   await openPage(auth);
 
-  // 页面把登录拿到的 token 回传本机服务
-  const session = await fetch(`${auth.origin}/session`, {
+  const res = await fetch(`${auth.origin}/api/login/password`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token: TOKEN, state: stateOf(auth) }),
+    body: JSON.stringify({ account: "a@b.c", password: "pw", state: stateOf(auth) }),
   });
-  assert.equal(session.status, 200);
-  const { redirect } = await session.json();
-  const url = new URL(redirect);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  // 核心不变量：登录态只留在本机服务内存里，页面只拿到跳转地址
+  assert.equal(body.token, undefined, "token 不能交给浏览器");
+
+  const url = new URL(body.redirect);
   assert.equal(url.pathname, "/callback");
   assert.equal(url.searchParams.get("state"), stateOf(auth));
-  const code = url.searchParams.get("code");
-  assert.ok(code);
+  assert.ok(url.searchParams.get("code"));
 
-  const cb = await fetch(redirect);
+  const cb = await fetch(body.redirect);
   assert.equal(cb.status, 200);
   assert.match(await cb.text(), /授权完成/);
 
@@ -83,39 +95,90 @@ test("完整授权码流程：登录页 → session → callback → token", asy
   assert.equal(token, TOKEN);
 });
 
-test("session 拒绝非法 token", async (t) => {
-  const auth = await startAuthServer({ timeoutMs: 8000 });
+test("二维码轮询成功时同样只回跳转地址，不回 token", async (t) => {
+  const auth = await startAuthServer({
+    timeoutMs: 8000,
+    requestQr: async () => ({ hashKey: "hk", qrUrl: "https://example.invalid/qr.png" }),
+    pollQr: async () => ({ status: "ok", token: TOKEN }),
+  });
   t.after(() => auth.close());
   await openPage(auth);
-  const res = await fetch(`${auth.origin}/session`, {
+
+  const qr = await fetch(`${auth.origin}/api/qrcode`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token: "not-a-token", state: stateOf(auth) }),
+    body: JSON.stringify({ state: stateOf(auth) }),
   });
-  assert.equal(res.status, 400);
+  assert.equal(qr.status, 200);
+  const got = await qr.json();
+  assert.equal(got.hashKey, "hk");
+
+  const poll = await fetch(`${auth.origin}/api/qrcode/poll`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ hashKey: "hk", state: stateOf(auth) }),
+  });
+  assert.equal(poll.status, 200);
+  const body = await poll.json();
+  assert.equal(body.status, "ok");
+  assert.equal(body.token, undefined, "token 不能交给浏览器");
+  assert.match(body.redirect, /\/callback\?code=/);
+
+  await fetch(body.redirect);
+  assert.equal((await auth.waitForToken()).token, TOKEN);
 });
 
-test("session 拒绝错误 state", async (t) => {
-  const auth = await startAuthServer({ timeoutMs: 8000 });
+test("上游返回格式不对的凭据时拒绝签发（不把脏数据交给 CLI）", async (t) => {
+  const auth = await startAuthServer({
+    timeoutMs: 8000,
+    loginPassword: async () => ({ token: "not-a-token" }),
+  });
   t.after(() => auth.close());
   await openPage(auth);
-  const res = await fetch(`${auth.origin}/session`, {
+  const res = await fetch(`${auth.origin}/api/login/password`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token: TOKEN, state: "wrong" }),
+    body: JSON.stringify({ account: "a", password: "b", state: stateOf(auth) }),
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.redirect, undefined);
+  assert.match(body.message, /凭据格式/);
+});
+
+test("密码登录拒绝错误 state", async (t) => {
+  const auth = await startAuthServer({ timeoutMs: 8000, loginPassword: async () => ({ token: TOKEN }) });
+  t.after(() => auth.close());
+  await openPage(auth);
+  const res = await fetch(`${auth.origin}/api/login/password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ account: "a", password: "b", state: "wrong" }),
   });
   assert.equal(res.status, 400);
   assert.match((await res.json()).message, /state/);
 });
 
-test("授权码一次性：服务还活着时重放就被拒绝", async (t) => {
+test("/session 已经不存在：页面回传 token 的通道被彻底移除", async (t) => {
   const auth = await startAuthServer({ timeoutMs: 8000 });
   t.after(() => auth.close());
   await openPage(auth);
-  const session = await fetch(`${auth.origin}/session`, {
+  const res = await fetch(`${auth.origin}/session`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token: TOKEN, state: stateOf(auth) }),
+    body: JSON.stringify({ token: TOKEN, state: auth.state }),
+  });
+  assert.equal(res.status, 404, "接受页面递来 token 的接口不能再存在");
+});
+
+test("授权码一次性：服务还活着时重放就被拒绝", async (t) => {
+  const auth = await startAuthServer({ timeoutMs: 8000, loginPassword: async () => ({ token: TOKEN }) });
+  t.after(() => auth.close());
+  await openPage(auth);
+  const session = await fetch(`${auth.origin}/api/login/password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ account: "a", password: "b", state: stateOf(auth) }),
   });
   const { redirect } = await session.json();
 
@@ -133,6 +196,11 @@ test("授权码一次性：服务还活着时重放就被拒绝", async (t) => {
   // state 一次性：兑换成功后连登录页都不该再打开
   const reuse = await fetch(`${auth.origin}/authorize?state=${encodeURIComponent(stateOf(auth))}`);
   assert.equal(reuse.status, 400, "state 兑换后必须失效");
+
+  // 作废状态必须用 null 表示：以前用的是空串，而 `?state=` 取出来正好也是空串，
+  // 于是「已作废」反而匹配成功。这条断言专门盯住那个语义漏洞。
+  const empty = await fetch(`${auth.origin}/authorize?state=`);
+  assert.equal(empty.status, 400, "作废后空 state 不能通过校验");
 
   const { token } = await auth.waitForToken();
   assert.equal(token, TOKEN);
@@ -190,13 +258,13 @@ test("/api/* 请求体损坏时返回 JSON 且带可读错误（不依赖上游�
 });
 
 test("CODE_TTL 到期后授权码被拒（用 0 秒 TTL 验证过期分支）", async (t) => {
-  const auth = await startAuthServer({ timeoutMs: 8000, codeTtlMs: 0 });
+  const auth = await startAuthServer({ timeoutMs: 8000, codeTtlMs: 0, loginPassword: async () => ({ token: TOKEN }) });
   t.after(() => auth.close());
   await openPage(auth);
-  const session = await fetch(`${auth.origin}/session`, {
+  const session = await fetch(`${auth.origin}/api/login/password`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token: TOKEN, state: auth.state }),
+    body: JSON.stringify({ account: "a", password: "b", state: auth.state }),
   });
   const { redirect } = await session.json();
   const res = await fetch(redirect);
@@ -246,33 +314,17 @@ test("/health 不回显 state", async (t) => {
 });
 
 test("不是打开登录页的那个 UA 一律 403（本机其他进程拿到 state 也没用）", async (t) => {
-  const auth = await startAuthServer({ timeoutMs: 8000 });
+  const auth = await startAuthServer({ timeoutMs: 8000, loginPassword: async () => ({ token: TOKEN }) });
   t.after(() => auth.close());
   await openPage(auth);
 
-  const res = await fetch(`${auth.origin}/session`, {
+  const res = await fetch(`${auth.origin}/api/login/password`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "User-Agent": "evil-local-process/1.0" },
-    body: JSON.stringify({ token: TOKEN, state: auth.state }),
+    body: JSON.stringify({ account: "a", password: "b", state: auth.state }),
   });
   assert.equal(res.status, 403);
   assert.match((await res.json()).message, /不是来自登录页/);
-});
-
-test("凭据只交接一次：第二次 /session 返回 409", async (t) => {
-  const auth = await startAuthServer({ timeoutMs: 8000 });
-  t.after(() => auth.close());
-  await openPage(auth);
-
-  const post = () =>
-    fetch(`${auth.origin}/session`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: TOKEN, state: auth.state }),
-    });
-
-  assert.equal((await post()).status, 200);
-  assert.equal((await post()).status, 409);
 });
 
 test("二维码轮询有节流，短时间内连刷返回 429", async (t) => {

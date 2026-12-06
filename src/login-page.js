@@ -173,19 +173,12 @@ export function renderLoginPage({ state }) {
     hintEl.className = "hint" + (ok ? " ok" : "");
   }
 
-  function finish(token) {
+  /* 登录态全程由本机服务持有，页面只拿跳转地址：
+     凭据不再先进页面、再回传服务端，少一次在页面内存里过手的环节。 */
+  function finish(redirect) {
+    if (!redirect) { hint("授权失败，请重新执行 pwish login"); return; }
     hint("登录成功，正在授权…", true);
-    fetch("/session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: token, state: STATE })
-    })
-      .then(readJson)
-      .then(function (j) {
-        if (j.redirect) location.href = j.redirect;
-        else hint(j.message || "授权失败");
-      })
-      .catch(function () { hint("与本机服务的连接中断，请重新执行 pwish login"); });
+    location.href = redirect;
   }
 
   /* ---------------- tabs ---------------- */
@@ -224,7 +217,7 @@ export function renderLoginPage({ state }) {
               if (mine !== gen) return;
               if (p.status === "waiting") return;
               stopPolling();
-              if (p.token) finish(p.token);
+              if (p.status === "ok" && p.redirect) finish(p.redirect);
               else { hint(p.message || "登录失败"); }
             })
             .catch(function () { if (mine !== gen) return; stopPolling(); hint("轮询失败，请刷新二维码"); });
@@ -252,7 +245,7 @@ export function renderLoginPage({ state }) {
       .then(readJson)
       .then(function (j) {
         btn.disabled = false;
-        if (j.token) finish(j.token);
+        if (j.redirect) finish(j.redirect);
         else hint(j.message || "登录失败");
       })
       .catch(function () { btn.disabled = false; hint("无法连接本机服务"); });

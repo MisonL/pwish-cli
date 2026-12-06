@@ -73,10 +73,6 @@ export function openBrowser(url, { timeoutMs = 3000 } = {}) {
   });
 }
 
-function escapeHtml(str) {
-  return String(str).replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" })[c]);
-}
-
 function readJsonBody(req, limit = 8192) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -115,8 +111,10 @@ export function startAuthServer({
   autoRefreshQr = true,
   codeTtlMs = CODE_TTL_MS, // 仅测试注入用：验证过期分支
   pollQr = pollWechatQr, // 仅测试注入用：避免用例依赖上游网络
+  requestQr = requestWechatQr, // 同上
+  loginPassword = loginWithPassword, // 同上
 } = {}) {
-  let state = newState(); // 交接成功后置空：state 是一次性的
+  let state = newState(); // 交接成功后置 null：state 是一次性的
   const codes = new Map(); // code -> { token, expiresAt }
   let qrCache = null; // { hashKey, qrUrl, at }
   let settled = false;
@@ -151,9 +149,22 @@ export function startAuthServer({
     return { token: entry.token };
   };
 
+  /**
+   * 服务端直接签发授权码，返回浏览器该跳去的地址。
+   *
+   * 页面**再也不经手 api_token**：之前是「服务端把 token 交回页面，页面再 POST 回 /session」，
+   * 那两个接口只靠 UA 和 state 认人。同机的旁路进程只要拿到 state（它会出现在 argv 与
+   * 终端输出里）和 UA，就能用共享的二维码轮询拿到 token，或者把自己的 token 塞进来
+   * 把受害者 CLI 绑到攻击者账号上。现在 token 只存在于本进程内存与一次性授权码里。
+   */
+  const issueRedirect = (token) => {
+    if (!isValidToken(token)) throw new LoginError("登录服务返回的凭据格式不正确");
+    const code = issueCode(token);
+    return `${origin}/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`;
+  };
+
   let origin = "";
   let pageUA = null; // 打开登录页的浏览器 UA，后续 API 必须来自同一个 UA
-  let tokenPosted = false; // 凭据只允许交接一次
   let lastPollAt = 0; // 二维码轮询节流
 
   const server = http.createServer(async (req, res) => {
@@ -181,12 +192,17 @@ export function startAuthServer({
       return;
     }
 
-    // 三个安全头一起下发：本页只应被同源脚本访问，且不应把带 state 的 URL 作为 Referer 外泄
+    // 安全头一起下发：本页只应被同源脚本访问，且不应把带 state 的 URL 作为 Referer 外泄。
+    // CSP 是纵深防御：脚本是内联的（只能 unsafe-inline），但外连、iframe、form 提交都被禁掉，
+    // 万一将来出现注入点，登录态没法被外发。
     const securityHeaders = {
       "Referrer-Policy": "no-referrer",
       "X-Frame-Options": "DENY",
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": "no-store",
+      "Content-Security-Policy":
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+        "img-src *; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     };
     const sendHtml = (code, body) => {
       res.writeHead(code, { "Content-Type": "text/html; charset=utf-8", ...securityHeaders });
@@ -217,7 +233,7 @@ export function startAuthServer({
     try {
       // 授权端点：登录页
       if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/authorize")) {
-        if (url.searchParams.get("state") !== state) {
+        if (state === null || url.searchParams.get("state") !== state) {
           sendHtml(400, renderErrorPage("state 不匹配，请重新执行 pwish login"));
           return;
         }
@@ -240,7 +256,7 @@ export function startAuthServer({
           return;
         }
         const body = await readJsonBody(req);
-        if (body.state !== state) {
+        if (state === null || body.state !== state) {
           sendJson(400, { message: "state 不匹配" });
           return;
         }
@@ -248,7 +264,7 @@ export function startAuthServer({
           sendJson(200, { hashKey: qrCache.hashKey, qrUrl: qrCache.qrUrl });
           return;
         }
-        const qr = await requestWechatQr();
+        const qr = await requestQr();
         qrCache = { ...qr, at: Date.now(), state };
         sendJson(200, qr);
         return;
@@ -260,7 +276,7 @@ export function startAuthServer({
           return;
         }
         const body = await readJsonBody(req);
-        if (body.state !== state) {
+        if (state === null || body.state !== state) {
           sendJson(400, { message: "state 不匹配" });
           return;
         }
@@ -281,7 +297,7 @@ export function startAuthServer({
         try {
           const result = await pollQr(String(body.hashKey));
           if (result.status === "waiting") sendJson(200, { status: "waiting" });
-          else sendJson(200, { status: "ok", token: result.token });
+          else sendJson(200, { status: "ok", redirect: issueRedirect(result.token) });
         } catch (err) {
           if (err instanceof LoginError) {
             qrCache = null; // 失效后允许重新获取
@@ -298,13 +314,13 @@ export function startAuthServer({
           return;
         }
         const body = await readJsonBody(req);
-        if (body.state !== state) {
+        if (state === null || body.state !== state) {
           sendJson(400, { message: "state 不匹配" });
           return;
         }
         try {
-          const result = await loginWithPassword({ account: String(body.account || "").trim(), password: String(body.password || "") });
-          sendJson(200, { token: result.token });
+          const result = await loginPassword({ account: String(body.account || "").trim(), password: String(body.password || "") });
+          sendJson(200, { redirect: issueRedirect(result.token) });
         } catch (err) {
           if (err instanceof LoginError) sendJson(200, { message: err.message });
           else throw err;
@@ -312,37 +328,9 @@ export function startAuthServer({
         return;
       }
 
-      // 页面回传 token → 签发授权码
-      if (req.method === "POST" && url.pathname === "/session") {
-        if (!fromLoginPage()) {
-          sendJson(403, { message: "请求不是来自登录页" });
-          return;
-        }
-        if (tokenPosted) {
-          sendJson(409, { message: "本次登录已经交接过凭据，请重新执行 pwish login" });
-          return;
-        }
-        const body = await readJsonBody(req);
-        if (body.state !== state) {
-          sendJson(400, { message: "state 不匹配" });
-          return;
-        }
-        const token = String(body.token || "").trim();
-        if (!isValidToken(token)) {
-          sendJson(400, { message: "登录态格式不正确" });
-          return;
-        }
-        tokenPosted = true; // 一次性：交接完任何请求都拿不到第二份凭据
-        const code = issueCode(token);
-        sendJson(200, {
-          redirect: `${origin}/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`,
-        });
-        return;
-      }
-
       // 重定向端点：兑换授权码
       if (req.method === "GET" && url.pathname === "/callback") {
-        if (url.searchParams.get("state") !== state) {
+        if (state === null || url.searchParams.get("state") !== state) {
           sendHtml(400, renderErrorPage("state 不匹配"));
           return;
         }
@@ -353,7 +341,7 @@ export function startAuthServer({
         }
         sendHtml(200, renderDonePage());
         // state 一次性：兑换成功后立即失效，防止同一个 state 被重复使用
-        state = "";
+        state = null; // 置 null 而不是空串：`?state=` 的返回值也是空串，会被误判为匹配
         settle(resolveToken, { token: result.token });
         return;
       }
