@@ -38,10 +38,21 @@ process.on("SIGINT", () => {
   if (interrupted) process.exit(130); // 第二次连按就硬退
   interrupted = true;
   const ids = liveTaskIds();
+  // --json 下 stdout 必须是它能解析的东西：只退出不输出，脚本会拿到空字符串
+  if (isJsonMode()) {
+    try {
+      process.stdout.write(
+        `${JSON.stringify({ error: { code: "INTERRUPTED", message: "已中断", taskIds: ids } })}\n`,
+      );
+    } catch {
+      /* 写不出去也要继续退出 */
+    }
+  }
   process.stderr.write(`\n${yellow}! 已中断${reset}\n`);
   if (ids.length) {
     process.stderr.write(`  这些任务已在服务端创建（额度已扣），稍后可用 \`pwish task <id>\` 取回：\n`);
     for (const id of ids) process.stderr.write(`    ${id}\n`);
+    process.stderr.write(`  ${dim}注意：直接重跑会把同样的图再建一遍任务、再扣一次额度${reset}\n`);
   } else {
     process.stderr.write("  没有已创建的任务。\n");
   }

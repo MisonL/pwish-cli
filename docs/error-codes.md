@@ -27,6 +27,13 @@ pwish help --json | jq '.errorCodes.NO_SELLING'
 
 需要全量额度明细时仍可用 `pwish quota --json`。
 
+被 Ctrl-C 中断时退出码是 130：stderr 列出已建任务 id，`--json` 下 stdout 是
+`{"error":{"code":"INTERRUPTED","taskIds":[…]}}`。**中断后不要直接重跑**——同样的输入
+会再建一遍任务、再扣一次额度，先用 `pwish history` 确认。
+
+建单请求（POST）超时或连接中断时，错误里会多一行提示：服务端可能已经建好并扣了额度。
+这不是可以忽略的套话——`--json` 下它同样出现在 `message` 里。
+
 部分失败不是 `error` 信封，而是各自的正常载荷加非 0 退出码：
 `task <id>` 找不到时是 `[{taskId, found:false}]`；`batch` 是
 `{total, ok, partial, failed, skipped, results}`——三类互斥且与 `skipped` 之和等于 `total`，

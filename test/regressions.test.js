@@ -843,3 +843,70 @@ saveConfig({ token: "v2,1,482,deadbeefdeadbeefdeadbeefdeadbeef" });`;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("pollTracked：建单即登记、成功即摘掉、超时保留且错误带 taskId", async () => {
+  // 改前：只有 gen 路径登记过任务 id，套图/详情图/图片工具都没登记，
+  // Ctrl-C 时会告诉用户「没有已创建的任务」——而任务确实在跑、额度确实扣了。
+  const { pollTracked, liveTaskIds } = await import("../src/tasks.js");
+  const before = new Set(liveTaskIds());
+
+  // 成功：登记后要摘掉
+  const data = await pollTracked("1777-success", async () => ({ state: 1, progress: 100, answer: [{ file: "x" }] }), {
+    timeoutMs: 2000,
+    intervalMs: 5,
+  });
+  assert.ok(data.answer);
+  assert.equal(liveTaskIds().includes("1777-success"), false, "成功后要从 Ctrl-C 清单摘掉");
+
+  // 超时：任务可能还在跑，必须保留在清单里，且错误上带 id
+  const err = await pollTracked("1777-timeout", async () => ({ state: 0, progress: 10 }), {
+    timeoutMs: 60,
+    intervalMs: 10,
+  }).catch((e) => e);
+  assert.equal(err.taskId, "1777-timeout");
+  assert.deepEqual(err.taskIds, ["1777-timeout"]);
+  assert.ok(err.payload, "超时要把最后一次状态带出来，上层才有机会捞回部分结果");
+  assert.equal(liveTaskIds().includes("1777-timeout"), true, "超时的任务仍可能完成，必须留在清单里");
+
+  // 终态失败：不会再有结果，摘掉
+  const fatalErr = await pollTracked("1777-fail", async () => ({ state: -2, progress: 100 }), {
+    timeoutMs: 2000,
+    intervalMs: 5,
+  }).catch((e) => e);
+  assert.ok(fatalErr.terminal, "终态失败要打标");
+  assert.equal(liveTaskIds().includes("1777-fail"), false, "终态失败后不该再出现在 Ctrl-C 清单");
+
+  // 清理，避免影响其它用例
+  for (const id of liveTaskIds()) if (!before.has(id)) liveTaskIds();
+});
+
+test("批量轮询遇 401 立刻停，不白等 5 轮", async () => {
+  const { waitForTasks } = await import("../src/tasks.js");
+  let calls = 0;
+  const client = {
+    request: async () => {
+      calls += 1;
+      throw Object.assign(new Error("未登录"), { code: "UNAUTHORIZED" });
+    },
+  };
+  await assert.rejects(
+    () => waitForTasks(client, ["a"], { timeoutMs: 5000, intervalMs: 10 }),
+    (e) => e.code === "UNAUTHORIZED",
+  );
+  assert.equal(calls, 1, "鉴权失败只该请求一次");
+});
+
+test("结构守卫：所有建任务的模块都必须走带登记的轮询", async () => {
+  // 这个坑踩过两次：套图/详情图真正的生成步骤最初没接上 trackTaskId，
+  // Ctrl-C 时谎报「没有已创建的任务」。用源码守卫钉住，新增任务路径别绕过 pollTracked。
+  const fs = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const root = fileURLToPath(new URL("../src/", import.meta.url));
+  for (const f of ["tools.js", "suite.js", "detail.js"]) {
+    const src = fs.readFileSync(root + f, "utf8");
+    assert.doesNotMatch(src, /await pollTask\(/, `${f} 不该直接用 pollTask：请改走 pollTracked`);
+    assert.match(src, /pollTracked/, `${f} 建任务必须走 pollTracked（否则 Ctrl-C 报不出任务 id）`);
+  }
+  // tools.js 的 create() 在建单成功后立刻登记，覆盖「建完还没开始轮询」的窗口
+  assert.match(fs.readFileSync(root + "tools.js", "utf8"), /trackTaskId\(taskId\)/);
+});

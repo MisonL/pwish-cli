@@ -51,6 +51,9 @@ export async function pollTask(
         // 否则 isQuotaExhausted 只认 "CREDIT_NOT_ENOUGH"，批量不会提前熔断
         err.code = normalizeFailureCode(state, data);
         err.payload = data;
+        // 终态：服务端已判这个任务失败，不会再有结果，可以从 Ctrl-C 清单里摘掉。
+        // 超时/网络失败没这个标记——任务可能还在跑，必须留着。
+        err.terminal = true;
         throw err;
       }
       // 完成判据必须两边一致：只看 progress=100 会在结果 URL 落库前就返回，
@@ -60,7 +63,13 @@ export async function pollTask(
     await new Promise((r) => setTimeout(r, intervalMs));
   }
   if (last && isDoneState(Number(last.state), last)) return last;
-  throw new Error(`等待超时（${Math.round(timeoutMs / 1000)}s）。任务可能仍在服务端排队，稍后用 \`pwish task <task_id>\` 查询。`);
+  const timeoutErr = new Error(
+    `等待超时（${Math.round(timeoutMs / 1000)}s）。任务可能仍在服务端排队，稍后用 \`pwish task <task_id>\` 查询。`,
+  );
+  // 超时那一刻服务端可能已经出了部分结果（套图边出边落）。把它挂到错误上，
+  // 上层才有机会先把已有的图下载下来——否则额度扣了、图也生成了，URL 随异常蒸发。
+  if (last) timeoutErr.payload = last;
+  throw timeoutErr;
 }
 
 export async function createConversation(client) {
@@ -198,8 +207,33 @@ const liveTasks = new Set();
 export function trackTaskId(id) {
   if (id) liveTasks.add(String(id));
 }
+/** 任务已经结束（成功或彻底失败）就从 Ctrl-C 清单里摘掉，别把早就下载完的也列出来。 */
+export function untrackTaskId(id) {
+  if (id) liveTasks.delete(String(id));
+}
 export function liveTaskIds() {
   return [...liveTasks];
+}
+
+/**
+ * 带登记的轮询：建单即登记，成功或终态失败后摘掉，任何错误都带上 taskId。
+ *
+ * 单独在各调用点手写 track/untrack 已经漏过两次（套图与详情图的真正生成步骤），
+ * 收敛成一个函数后，新增任务路径只要走它就自动正确。
+ */
+export async function pollTracked(taskId, fetcher, opts = {}) {
+  trackTaskId(taskId);
+  try {
+    const data = await pollTask(fetcher, opts);
+    untrackTaskId(taskId);
+    return data;
+  } catch (err) {
+    // 超时/失败时用户唯一能做的事是 `pwish task <id>`，所以 id 必须挂在错误上
+    err.taskId = taskId;
+    if (!err.taskIds) err.taskIds = [taskId];
+    if (err.terminal) untrackTaskId(taskId);
+    throw err;
+  }
 }
 
 export async function waitForTasks(
@@ -218,6 +252,14 @@ export async function waitForTasks(
       map = await batchTasks(client, pending);
       errorCount = 0;
     } catch (err) {
+      // 鉴权/参数错误重试也不会好：与 pollTask 共用同一份 fatal 判定。
+      // 以前 token 过期也要白等 5 轮，最后还给出「任务可能已完成」这种把原因带偏的提示。
+      const fatal = ["UNAUTHORIZED", "INVALID_PARAM", "BAD_ID", "NO_TOKEN"];
+      if (fatal.includes(String(err?.code || "")) || [401, 403].includes(Number(err?.status))) {
+        err.taskIds = taskIds;
+        err.done = done;
+        throw err;
+      }
       errorCount += 1;
       if (errorCount >= maxConsecutiveErrors) {
         err.taskIds = taskIds;

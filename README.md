@@ -77,7 +77,8 @@ pwish history / show / task / download # 历史与重下
 | 2 | 参数或用法错误（未知命令/选项、缺必填、非法枚举值、0 字节或超 20MB 文件、额度预检拦截） |
 | 3 | 未登录 / 登录态失效（`PWISH_TOKEN` 无效） |
 | 4 | 功能预留未实现（`video` / `shadow` / `collage` / `batch suite`），会说明卡点与替代方案 |
-| 7 | 部分成功：`gen` 部分张失败；结果已生成但下载失败（打印 URL，`--json` 带 `downloadsFailed`）；`batch` 某项**部分成功**（`--json` 的 `partial`）；`history --all` 翻页中断但已取到的条目已保留 |
+| 7 | 部分成功：`gen` 部分张失败；结果已生成但下载失败（打印 URL，`--json` 带 `downloadsFailed`）；`batch` 某项**部分成功**（`--json` 的 `partial`）；`suite`/`detail` 有场景没出图（`--json` 带 `missingScenes`）；`history --all` 翻页中断但已取到的条目已保留 |
+| 130 | 被 Ctrl-C 中断。已建任务会列在 stderr；`--json` 下 stdout 输出 `{"error":{"code":"INTERRUPTED","taskIds":[…]}}` |
 
 `--json` 下失败一定是 `{"error":{"code","message"}}`，`code` 是稳定契约，可用
 `pwish help --json | jq '.errorCodes'` 查全部含义。错误码与部分成功的完整说明见

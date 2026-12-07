@@ -6,7 +6,7 @@ import { assertImageBytes } from "./imagebytes.js";
 import os from "node:os";
 import path from "node:path";
 import { uploadFile, uploadFiles } from "./upload.js";
-import { pollTask, assertSafeUrl } from "./tasks.js";
+import { pollTracked, assertSafeUrl, trackTaskId } from "./tasks.js";
 
 /**
  * 图片工具类任务：上传资源 → 建任务 → 轮询结果 → 下载。
@@ -26,12 +26,16 @@ async function create(client, endpoint, body, label) {
   if (!taskId) {
     throw new Error(`${label}任务创建失败：${JSON.stringify(res.data).slice(0, 200)}`);
   }
+  // 建单成功、额度已扣：立刻登记。否则批量/大图跑到一半 Ctrl-C，会告诉用户
+  // 「没有已创建的任务」——那是假话，任务确实在服务端跑，钱也确实花了。
+  trackTaskId(taskId);
   return taskId;
 }
 
 /** 轮询查询接口，直到 progress 100。 */
 function poll(client, endpoint, taskId, timeoutMs, query, { onProgress } = {}) {
-  return pollTask(() => client.request(`${endpoint}/${taskId}`, { query }).then((r) => r.data), {
+  // 用 pollTracked：错误一律带 taskId，Ctrl-C 清单跟着任务生死自动增删
+  return pollTracked(taskId, () => client.request(`${endpoint}/${taskId}`, { query }).then((r) => r.data), {
     timeoutMs,
     intervalMs: 2000,
     onProgress,

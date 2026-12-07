@@ -286,3 +286,34 @@ test("detail：0 字节商品图在本地拦下（不上传、不扣额度）", 
   assert.match(res.out, /0 字节|空的/);
   assert.equal(api.calls.length, 0, "坏文件不该上传");
 });
+
+test("suite：服务端少回场景时要报部分成功（退出码 7），不能静默当全成", async (t) => {
+  // 改前：byScene 是「服务端给了什么就算什么」，请求 2 个只回 1 个时退出码仍是 0，
+  // 脚本据此以为整套图齐了——而额度是按请求的 2 个场景扣的。
+  const { outDir, photo } = setup(t);
+  const api = fakeService({ kind: "suite", prompts: { main: "主图" } });
+  setFetch(api.impl);
+
+  const res = await withEnv(() =>
+    runCLI(["suite", "-i", photo, "--selling", "x", "--scenes", "main,selling", "-o", outDir, "--json"]),
+  );
+
+  assert.equal(res.code, 7, `缺场景必须退出 7，实际 ${res.code}\n${res.out}`);
+  const payload = JSON.parse(res.out);
+  assert.equal(payload.ok, false, "少场景不能算 ok");
+  assert.equal(payload.partial, true);
+  assert.deepEqual(payload.missingScenes, ["selling"], "缺的场景要如实报出来");
+});
+
+test("suite --no-plan 且没给卖点：本地就拦下，不上传不建单", async (t) => {
+  // 改前：卖点为空时 --no-plan 跳过 AI 写提示词，把空 selling_points 直送服务端，
+  // 上传和建单（扣额度）之后才被拒。
+  const { outDir, photo } = setup(t);
+  const api = fakeService({ kind: "suite", prompts: { main: "p" } });
+  setFetch(api.impl);
+
+  const res = await withEnv(() => runCLI(["suite", "-i", photo, "--scenes", "main", "--no-plan", "-o", outDir]));
+  assert.equal(res.code, 2, `应当按用法错误退出 2，实际 ${res.code}`);
+  assert.match(res.out, /卖点/);
+  assert.equal(api.calls.length, 0, "本地拦截，不该发出任何请求");
+});

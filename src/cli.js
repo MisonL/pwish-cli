@@ -829,9 +829,11 @@ function resolveOutDir(args, { willDownload = true } = {}) {
   return willDownload ? ensureOutDir(dir) : dir;
 }
 
-async function runToolOnce(client, name, image, args, { quiet = false } = {}) {
+async function runToolOnce(client, name, image, args, { quiet = false, outDir: presetOutDir } = {}) {
   const tool = TOOLS[name];
-  const outDir = resolveOutDir(args, { willDownload: !args.flags["no-download"] });
+  // 批量时由调用方解析一次再传进来：每个 worker 各自 ensureOutDir 会用同一个固定名的
+  // 探针文件互相 truncate/rm，虽然不会报错，但是没必要的共享写。
+  const outDir = presetOutDir || resolveOutDir(args, { willDownload: !args.flags["no-download"] });
   const opts = toolOptions(name, args, image);
 
   if (!quiet) log(`${dim}${tool.label}：${path.basename(image)}`);
@@ -1105,6 +1107,8 @@ async function cmdBatch(args) {
   let cursor = 0;
   let stopped = false;
   const startedAt = Date.now();
+  // 输出目录只解析一次：每个 worker 都调会共用同一个探针文件互相 truncate/rm
+  const batchOutDir = resolveOutDir(args, { willDownload: !args.flags["no-download"] });
 
   // 单行就地刷新「已处理 N/M」：长批次（几十张、每张几十秒）能看出还剩多少
   const showBatchProgress = () => {
@@ -1123,7 +1127,7 @@ async function cmdBatch(args) {
       const label = `[${index + 1}/${inputs.length}] ${path.basename(file)}`;
       try {
         log(`${dim}${label} ${tool.label}…${reset}`);
-        const out = await runToolOnce(client, name, file, args, { quiet: true });
+        const out = await runToolOnce(client, name, file, args, { quiet: true, outDir: batchOutDir });
         const downloadsFailed = out.downloadFailed || [];
         // 生成成功但一张都没落盘，不能算成功：用户脚本会以为文件拿到了
         // 生成成功但一张都没落盘不算成功；部分落盘标 partial，别在汇总里算成整条完成
@@ -1196,12 +1200,14 @@ async function cmdBatch(args) {
   );
   for (const r of done.filter((x) => !x.ok || x.partial)) say(`  ${dim}${r.file}${reset}`);
   if (ok) await quotaAfterRun(client, { kind: "tool", key: name, label: tool.label, before: quota });
-  if (failed || skipped) return 1;
-  if (partial || downloadsFailed.length) {
+  // 下载失败清单必须在 return 1 之前打印：混合批次（有的生成失败、有的生成了但下载失败）
+  // 时，那批签名 URL 约 2 小时就失效，是用户唯一的补救线索，不能被退出码提前吞掉。
+  if (downloadsFailed.length) {
     say(`${yellow}! ${downloadsFailed.length} 张下载失败（额度已消耗），可用下面的 URL 手动重取：${reset}`);
     for (const f of downloadsFailed.slice(0, 10)) say(`  ${f.url} ${dim}(${f.error})${reset}`);
-    return 7;
   }
+  if (failed || skipped) return 1;
+  if (partial || downloadsFailed.length) return 7;
   return 0;
 }
 
@@ -1282,7 +1288,19 @@ async function runGenOnce(
     );
     for (const id of taskIds) log(`${dim}  ${id}${reset}`);
   }
-  const done = await waitForTasks(client, taskIds, { timeoutMs });
+  let done;
+  try {
+    done = await waitForTasks(client, taskIds, { timeoutMs });
+  } catch (err) {
+    // 网关连续抖动时 waitForTasks 会抛错，但已完成的任务在 err.done 里。
+    // 钱花了、图也好了，不能连下载机会都不给——单图 gen 一直是这么做的，批量也要一致。
+    if (err?.done instanceof Map && err.done.size) {
+      done = err.done;
+      log(`${yellow}! 轮询中断，先把已完成的 ${done.size} 个任务下载下来${reset}`);
+    } else {
+      throw err;
+    }
+  }
   const saved = [];
   const urls = [];
   const errors = [];
@@ -1306,7 +1324,8 @@ async function runGenOnce(
       }
     }
   }
-  return { taskIds, urls, saved, errors, downloadFailed };
+  // 建单缺口必须带出去：-n 3 只建出 2 个是「部分成功」，不能让汇总记成全好
+  return { taskIds, urls, saved, errors, downloadFailed, createFailed: createErrors.length };
 }
 
 async function cmdGenBatch(args) {
@@ -1398,7 +1417,8 @@ async function cmdGenBatch(args) {
         const produced = wantsDownload ? out.saved.length > 0 : out.saved.length > 0 || out.urls.length > 0;
         // 部分成功要如实标出来：-n 3 出 1 张、坏 2 张，不能整条记成 ✓，
         // 否则批量汇总「完成 N/M」会把有缺失的那张算成好的
-        const partial = produced && (out.errors?.length > 0 || downloadsFailed.length > 0);
+        const partial =
+          produced && (out.errors?.length > 0 || downloadsFailed.length > 0 || (out.createFailed || 0) > 0);
         results[index] = {
           file: image,
           ok: produced,
@@ -1411,7 +1431,8 @@ async function cmdGenBatch(args) {
         const savedNames = out.saved.map((d) => path.basename(d.file)).join(", ");
         const mark = partial ? `${yellow}!${reset}` : `${green}✓${reset}`;
         const partialNote = partial
-          ? `${yellow}（部分成功：${out.errors?.length || 0} 张失败、${downloadsFailed.length} 张未落盘）${reset}`
+          ? `${yellow}（部分成功：${out.createFailed || 0} 张没建成、${out.errors?.length || 0} 张失败、` +
+            `${downloadsFailed.length} 张未落盘）${reset}`
           : "";
         const line = `${mark} ${label} → ${savedNames || `${out.urls.length} 张（未下载）`}${partialNote}`;
         args.flags.json ? log(line) : say(line);
@@ -1465,13 +1486,14 @@ async function cmdGenBatch(args) {
   );
   for (const r of done.filter((x) => !x.ok || x.partial)) say(`  ${dim}${r.file}${reset}`);
   if (ok) await quotaAfterRun(client, { kind: "model", key: model.key, label: model.key, before: quota });
-  if (failed || skipped) return 1;
-  // partial（部分张失败）与整批下载失败一样，都是「部分成功」→ 7
-  if (partial || downloadsFailed.length) {
+  // 同 batch：先把签名 URL 打出来，再决定退出码
+  if (downloadsFailed.length) {
     say(`${yellow}! ${downloadsFailed.length} 张下载失败（额度已消耗），可用下面的 URL 手动重取：${reset}`);
     for (const f of downloadsFailed.slice(0, 10)) say(`  ${f.url} ${dim}(${f.error})${reset}`);
-    return 7;
   }
+  if (failed || skipped) return 1;
+  // partial（部分张失败）与整批下载失败一样，都是「部分成功」→ 7
+  if (partial || downloadsFailed.length) return 7;
   return 0;
 }
 
@@ -1654,7 +1676,9 @@ async function cmdGen(args) {
     return okCount === results.length && !downloadFailed.length ? 0 : 7;
   }
 
-  say(`${green}✓ 完成 ${okCount}/${results.length} 张  会话: ${conversations}`);
+  // 分母必须是「用户要的张数」，不是「成功建出来的张数」：
+  // -n 3 只建出 2 个时，用 results.length 当分母会打出 2/2、退出码 0，用户以为拿齐了
+  say(`${green}✓ 完成 ${okCount}/${count} 张  会话: ${conversations}`);
   for (const d of downloaded) say(`  ${d.file} ${dim}(${formatBytes(d.bytes)})`);
   await quotaAfterRun(client, { kind: "model", key: model.key, label: model.key, before });
   for (const r of results.filter((x) => !x.ok)) say(`  ${yellow}! ${r.taskId} 失败: ${r.error || "无图片返回"}`);
@@ -1665,7 +1689,8 @@ async function cmdGen(args) {
   if (args.flags["no-download"]) {
     for (const r of results) for (const img of r.images) say(`  ${img.url}`);
   }
-  return okCount === results.length && !downloadFailed.length ? 0 : 7;
+  // 建单不足也算部分成功：要 3 张只出 2 张不能报 0
+  return okCount === count && !downloadFailed.length && tasks.length === count ? 0 : 7;
 }
 
 async function cmdSuite(args) {
@@ -1674,6 +1699,14 @@ async function cmdSuite(args) {
   const images = [].concat(args.flags.image || []);
   if (!images.length) throw new UserError("套图需要至少 1 张商品图：pwish suite -i ./product.jpg --selling \"产品名 + 卖点\"");
   const selling = args.flags.selling || args._[1] || "";
+  // --no-plan 跳过 AI 写提示词，卖点就成了唯一的信息来源；这时两者都空，
+  // 上传和建单之后才会被服务端以「缺卖点」拒绝——额度已经扣了。本地先拦。
+  if (args.flags["no-plan"] && !selling) {
+    throw new UserError(
+      "--no-plan 跳过了 AI 写提示词，必须自己给卖点或提示词：--selling \"产品名 + 卖点\"",
+      "NO_SELLING",
+    );
+  }
   const site = (args.flags.site || "amazon").toLowerCase();
   if (!SUITE_SITES[site]) throw new UserError(`未知站点 ${site}，可用：${Object.keys(SUITE_SITES).join(", ")}`);
 
@@ -1776,6 +1809,9 @@ async function cmdSuite(args) {
   if (!total) {
     throw new ApiError("套图任务完成但没有返回图片", { code: "GENERATION_FAILED", payload: out.raw });
   }
+  // 服务端少回场景时不能当全成：额度按请求场景扣了，脚本拿 0 退出码会以为整套齐了。
+  // 与 README「部分成功 → 7」的契约对齐。
+  const missingScenes = sceneList.filter((sc) => !byScene[sc] || !byScene[sc].length);
 
   const downloaded = [];
   const downloadFailed = [];
@@ -1796,8 +1832,10 @@ async function cmdSuite(args) {
   if (args.flags.json) {
     json({
       // 有图没落盘就不能说 ok：脚本按 ok 判断会拿着不完整结果继续跑
-      ok: downloadFailed.length === 0,
-      partial: downloadFailed.length > 0,
+      ok: downloadFailed.length === 0 && missingScenes.length === 0,
+      partial: downloadFailed.length > 0 || missingScenes.length > 0,
+      missingScenes,
+      taskId: out.taskId,
       conversationId: out.conversationId,
       model: model.key,
       site,
@@ -1808,10 +1846,15 @@ async function cmdSuite(args) {
       sellingPoints,
       quota: await quotaDelta(client, { kind: "design", key: "suite", before }),
     });
-    return downloadFailed.length ? 7 : 0;
+    return downloadFailed.length || missingScenes.length ? 7 : 0;
   }
 
   say(`${green}✓ 套图完成 ${total} 张  会话: ${out.conversationId}`);
+  // 任务 id 先给出来：超时/中断时它是唯一能「取回已扣额度」的线索
+  if (out.taskId) say(`  ${dim}任务 id: ${out.taskId}${reset}`);
+  if (missingScenes.length) {
+    say(`${yellow}! ${missingScenes.length} 个场景没有出图（额度已按请求扣除）：${missingScenes.join(", ")}${reset}`);
+  }
   for (const d of downloaded) say(`  [${d.scene}] ${d.file} ${dim}(${formatBytes(d.bytes)})`);
   await quotaAfterRun(client, { kind: "design", key: "suite", label: "套图", before });
   if (downloadFailed.length) {
@@ -1819,7 +1862,7 @@ async function cmdSuite(args) {
     for (const f of downloadFailed) say(`  [${f.scene}] ${f.url} ${dim}(${f.error})${reset}`);
     return 7;
   }
-  return 0;
+  return missingScenes.length ? 7 : 0;
 }
 
 async function cmdDetail(args) {
@@ -1925,6 +1968,8 @@ async function cmdDetail(args) {
   const byScene = detailImagesOf(out.raw);
   const total = Object.values(byScene).reduce((n, list) => n + list.length, 0);
   if (!total) throw new ApiError("详情图任务完成但没有返回图片", { code: "GENERATION_FAILED", payload: out.raw });
+  // 同套图：缺模块要如实报，不能 0 退出码让脚本以为长图齐了
+  const missingScenes = plannedScenes.filter((sc) => !byScene[sc] || !byScene[sc].length);
 
   const downloaded = [];
   const downloadFailed = [];
@@ -1945,8 +1990,10 @@ async function cmdDetail(args) {
   if (args.flags.json) {
     json({
       // 详情图同理：有模块没落盘时 ok 必须是 false
-      ok: downloadFailed.length === 0,
-      partial: downloadFailed.length > 0,
+      ok: downloadFailed.length === 0 && missingScenes.length === 0,
+      partial: downloadFailed.length > 0 || missingScenes.length > 0,
+      missingScenes,
+      taskId: out.taskId,
       conversationId: out.conversationId,
       model: model.key,
       site,
@@ -1957,10 +2004,14 @@ async function cmdDetail(args) {
       sellingPoints: selling,
       quota: await quotaDelta(client, { kind: "design", key: "detail", before }),
     });
-    return downloadFailed.length ? 7 : 0;
+    return downloadFailed.length || missingScenes.length ? 7 : 0;
   }
 
   say(`${green}✓ 详情图完成 ${total} 张  会话: ${out.conversationId}`);
+  if (out.taskId) say(`  ${dim}任务 id: ${out.taskId}${reset}`);
+  if (missingScenes.length) {
+    say(`${yellow}! ${missingScenes.length} 个模块没有出图（额度已按请求扣除）：${missingScenes.join(", ")}${reset}`);
+  }
   for (const d of downloaded) say(`  [${d.scene}] ${d.file} ${dim}(${formatBytes(d.bytes)})`);
   await quotaAfterRun(client, { kind: "design", key: "detail", label: "详情图", before });
   if (downloadFailed.length) {
@@ -1968,7 +2019,7 @@ async function cmdDetail(args) {
     for (const f of downloadFailed) say(`  [${f.scene}] ${f.url} ${dim}(${f.error})${reset}`);
     return 7;
   }
-  return 0;
+  return missingScenes.length ? 7 : 0;
 }
 
 /**

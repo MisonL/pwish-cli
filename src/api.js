@@ -202,8 +202,14 @@ export function createClient(overrides = {}) {
       // 「响应体过大」被改写成 NETWORK_ERROR 之后，上层就分不清该不该重试了
       if (err instanceof ApiError) throw err;
       const timedOut = err.name === "AbortError";
+      // POST 不重试（会重复建单/重复扣额度），但超时/连接重置时无法区分
+      // 「服务端没收到」和「建了但回包丢了」。不提示的话，用户按报错直接重跑就是二次扣费。
+      const ambiguous =
+        method === "GET"
+          ? ""
+          : "\n（这是建单请求，失败也可能已经在服务端建好并扣了额度：先 `pwish history` 确认，再决定要不要重跑）";
       throw new ApiError(
-        timedOut ? `请求超时：${path}` : `网络请求失败：${err.message}`,
+        (timedOut ? `请求超时：${path}` : `网络请求失败：${err.message}`) + ambiguous,
         { code: timedOut ? "TIMEOUT" : "NETWORK_ERROR", payload: { url, cause: String(err) } },
       );
     } finally {

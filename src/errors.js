@@ -84,6 +84,10 @@ export const ERROR_CODES = {
     text: "skill 安装目标是符号链接，已拒绝写入",
     fix: "换一个 --dir，或先删掉那个软链再装",
   },
+  INTERRUPTED: {
+    text: "被 Ctrl-C 中断（退出码 130，不是错误码而是中断信号）",
+    fix: "已建任务在 taskIds 里，稍后用 pwish task <id> 取回；重跑会再次扣额度",
+  },
   BAD_API_BASE: {
     text: "接口地址不合法或不是 https",
     fix: "PWISH_API_BASE 必须是 https 地址（本机回环可用 http）",
