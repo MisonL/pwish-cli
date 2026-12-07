@@ -9,6 +9,9 @@
 
 ### Changed
 
+以下两条是**仓库层面的操作记录**（2026-12-05 已完成），不改变包内行为，
+因此不会随某个版本「发布」，记在这里是为了让处置有据可查：
+
 - 仓库的 Social preview 已在 Settings 里设置完成：`og:image` 现在指向
   `repository-images.githubusercontent.com/1471515753/...`（1280×640），
   分享链接会显示登录页预览图，不再是 GitHub 自动生成的模板
