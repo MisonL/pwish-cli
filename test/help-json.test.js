@@ -57,8 +57,10 @@ test("载荷里的版本号与 package.json 一致", () => {
 });
 
 test("退出码表覆盖文档里承诺的每一个码", () => {
-  const codes = Object.keys(helpPayload().exitCodes).map(Number).sort();
-  assert.deepEqual(codes, [0, 1, 2, 3, 4, 7]);
+  // 必须给比较器：默认 sort() 按字符串排，130 会排到 2 前面
+  const codes = Object.keys(helpPayload().exitCodes).map(Number).sort((a, b) => a - b);
+  // 130 = Ctrl-C 中断。下面的新用例做了双向比对，这里保留是为了让「码集合变了」立刻可见
+  assert.deepEqual(codes, [0, 1, 2, 3, 4, 7, 130]);
 
   // README 的退出码表也是同一套，别一处改了一处忘
   const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
@@ -206,4 +208,37 @@ test("代码里认的每个选项，都要在 help <命令> 的选项表里出�
     }
   }
   assert.deepEqual(gaps, [], `这些选项代码认、帮助不认：${gaps.join("、")}`);
+});
+
+test("README 的退出码表与 help --json 的 exitCodes 一致（本次就是这么漂的）", async () => {
+  // 加了退出码 130 只改了 README、忘了 help --json，脚本按 help 判断就会漏掉中断。
+  // 两边必须在同一份契约上。
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const readme = fs.readFileSync(path.join(import.meta.dirname, "..", "README.md"), "utf8");
+  const section = readme.split("| 码 | 含义 |")[1];
+  assert.ok(section, "README 里应当有退出码表");
+  const table = section.split("\n").slice(0, 14);
+  const fromReadme = table
+    .map((line) => /^\|\s*(\d+)\s*\|/.exec(line))
+    .filter(Boolean)
+    .map((m) => Number(m[1]))
+    .sort((a, b) => a - b);
+
+  const { main } = await import("../src/cli.js");
+  let out = "";
+  const { setSink } = await import("../src/output.js");
+  setSink((c) => {
+    out += c;
+  });
+  try {
+    await main(["help", "--json"]);
+  } finally {
+    setSink(null);
+  }
+  const fromHelp = Object.keys(JSON.parse(out).exitCodes)
+    .map(Number)
+    .sort((a, b) => a - b);
+
+  assert.deepEqual(fromReadme, fromHelp, "README 与 help --json 的退出码必须一致");
 });

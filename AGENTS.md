@@ -73,3 +73,7 @@ npm run verify   # = check + format:check + test + pack:size，与 CI 四步一�
 
 当前无成功样本：`suite` / `detail`（免费账号必被算粒拦下）、`video` / `shadow` / `collage`
 （预留入口）。`batch <工具>` 只做过本地假服务验证。
+
+**用户已明确表示：不跑任何需要算粒的命令，也不要再问。** 所以 `suite` / `detail` 的真实
+成功样本是**长期空档，不是待办**。别再在汇报结尾提「要不要跑一次套图验证」；相关行为只靠
+本地假接口测试与代码审阅保证，`docs/verification.md` 如实记着这一点就够了。
