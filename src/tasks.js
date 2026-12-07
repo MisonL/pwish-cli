@@ -335,13 +335,16 @@ export function writeFileUnique(file, buf) {
   //     已经把 stem 裁到 240 字节，临时名再长出 20 多字节就会 ENAMETOOLONG
   //     （CI 的 Node 24 上直接挂在这个用例上）
   const tmp = path.join(dir, `.pwish-${process.pid}-${randomBytes(6).toString("hex")}.part`);
-  const fd = fs.openSync(tmp, "wx", 0o600);
+  // open + write 必须在下面那个带 finally 的 try 里：写盘中途失败（磁盘满、配额超限）
+  // 时异常会直接从 writeFileSync 抛出，之前的清理 finally 根本执行不到，
+  // 目录里会留下一个和整张图同样大的 .part。反复失败会一直吃磁盘。
   try {
-    fs.writeFileSync(fd, buf);
-  } finally {
-    fs.closeSync(fd);
-  }
-  try {
+    const fd = fs.openSync(tmp, "wx", 0o600);
+    try {
+      fs.writeFileSync(fd, buf);
+    } finally {
+      fs.closeSync(fd);
+    }
     for (let i = 0; i < 1000; i += 1) {
       const candidate = i === 0 ? file : path.join(dir, `${stem}-${i}${ext}`);
       try {
@@ -388,6 +391,42 @@ function writeExclusive(candidate, stem, ext, dir, buf, start) {
   throw new Error(`同名文件过多，无法落盘：${candidate}`);
 }
 
+/** 单个结果文件的下载上限。图片工具不会产出这么大的文件，超过就是异常而不是正常结果。 */
+const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
+
+/**
+ * 有上限地读完响应体。
+ * 不能用 res.arrayBuffer()：白名单里任意对象（含别人 bucket 里的）返回几 GB 就会顶爆内存，
+ * 而下载路径此前没有任何上限，和上传侧的 20MB 上限不对称。
+ */
+async function readBodyCapped(res, limit, urlForMsg) {
+  const reader = res.body?.getReader?.();
+  if (!reader) {
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > limit) {
+      const err = new Error(`结果文件过大（超过 ${limit / 1048576} MB）：${urlForMsg.slice(0, 120)}`);
+      err.code = "TOO_LARGE";
+      throw err;
+    }
+    return buf;
+  }
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > limit) {
+      await reader.cancel().catch(() => {});
+      const err = new Error(`结果文件过大（超过 ${limit / 1048576} MB）：${urlForMsg.slice(0, 120)}`);
+      err.code = "TOO_LARGE";
+      throw err;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
 export async function downloadImage(url, outDir, basename, fallbackExt = ".png", { timeoutMs = 120_000 } = {}) {
   fs.mkdirSync(outDir, { recursive: true });
   const safeUrl = assertSafeUrl(url);
@@ -416,10 +455,32 @@ export async function downloadImage(url, outDir, basename, fallbackExt = ".png",
         throw loop;
     }
   } catch (err) {
-    throw new Error(err.name === "TimeoutError" ? `下载超时（${Math.round(timeoutMs / 1000)}s）` : `下载失败：${err.message}`);
+    // 包装时要把 code/status 带过去：重试判定只认这两个字段，
+    // 丢了就会把「地址不合法」「404」当成网络抖动重试三次。
+    const wrapped = new Error(
+      err.name === "TimeoutError" ? `下载超时（${Math.round(timeoutMs / 1000)}s）` : `下载失败：${err.message}`,
+    );
+    if (err.code) wrapped.code = err.code;
+    if (err.status) wrapped.status = err.status;
+    throw wrapped;
   }
-  if (!res.ok) throw new Error(`下载失败 HTTP ${res.status}：${safeUrl.slice(0, 120)}`);
-  const buf = Buffer.from(await res.arrayBuffer());
+  if (!res.ok) {
+    const httpErr = new Error(`下载失败 HTTP ${res.status}：${safeUrl.slice(0, 120)}`);
+    // 必须有状态码：上面的重试判定靠它区分「该重试的网络问题」和「403/404 别白等三次」
+    httpErr.status = res.status;
+    throw httpErr;
+  }
+  const declared = Number(res.headers?.get?.("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_DOWNLOAD_BYTES) {
+    const tooBig = new Error(
+      `结果文件过大（${Math.round(declared / 1048576)} MB，上限 ${MAX_DOWNLOAD_BYTES / 1048576} MB）：${safeUrl.slice(0, 120)}`,
+    );
+    tooBig.code = "TOO_LARGE";
+    throw tooBig;
+  }
+  // 不能直接 arrayBuffer()：白名单里任意对象（包括别人 bucket 里的）返回几 GB 会把内存顶爆。
+  // 边读边数，超限立刻断开。
+  const buf = await readBodyCapped(res, MAX_DOWNLOAD_BYTES, safeUrl);
   // HTTP 200 + XML/JSON 错误体（签名过期等）不能当图片落盘
   assertImageBytes(buf, safeUrl);
   // URL 的扩展名并不可靠（第三方 CDN 常返回 image/jpeg 却挂着 .png）。

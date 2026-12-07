@@ -159,6 +159,10 @@ async function performUpload(client, abs, prefix) {
   const putOnce = async () => {
     const res = await netFetch(parsedUrl.toString(), {
       signal: AbortSignal.timeout(180_000), // 大图上传可能慢，但必须有上限
+      // OSS 的 PUT 不需要重定向，出现 3xx 就是异常。而默认的 follow 会让请求跨源重放：
+      // 实测跨源 307 只剥 Authorization，x-oss-security-token 和整个请求体（图片字节）
+      // 会被原样送到新主机；同源重定向则连 Authorization 一起保留。
+      redirect: "error",
       method: "PUT",
       headers: {
         "Content-Type": mime,

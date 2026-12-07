@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { randomBytes } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 
@@ -50,8 +51,16 @@ export function saveConfig(patch) {
   delete next.tokenFix;
   fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
   // 先在内存里限制权限，避免 0644 的窗口期
-  const tmp = `${CONFIG_PATH}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+  // 文件名带随机后缀，并用 wx（O_EXCL）独占创建：固定 `${pid}.tmp` 是可预测的，
+  // 配置目录一旦被别人可写（历史上被别的工具建成 0777、或 HOME 在共享盘），
+  // 就能预置同名软链，让写入顺着链接截断任意文件——而且写进去的内容含 token。
+  const tmp = `${CONFIG_PATH}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  const fd = fs.openSync(tmp, "wx", 0o600);
+  try {
+    fs.writeFileSync(fd, `${JSON.stringify(next, null, 2)}\n`);
+  } finally {
+    fs.closeSync(fd);
+  }
   fs.renameSync(tmp, CONFIG_PATH);
   try {
     fs.chmodSync(CONFIG_PATH, 0o600);

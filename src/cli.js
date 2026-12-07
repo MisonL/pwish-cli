@@ -484,25 +484,46 @@ function cmdSkill(args) {
     return 0;
   }
   if (args.flags.install) {
+    // 目录先创建，再解析真实路径：后面的所有判断和写入都必须基于解析后的路径。
+    // 不解析的话，`--dir` 指到一个预置了软链的目录就能把 SKILL.md 写到软链目标
+    //（~/.bashrc、~/.ssh/authorized_keys 之类），因为 existsSync/readFileSync/copyFileSync
+    // 全都跟随软链。--dir 的值可能来自不受信任的上下文（文档里就引导 agent 传它）。
     fs.mkdirSync(targetDir, { recursive: true });
+    const realDir = fs.realpathSync(targetDir);
+    const realTarget = path.join(realDir, path.basename(target));
+    if (fs.existsSync(realTarget) && fs.lstatSync(realTarget).isSymbolicLink()) {
+      throw new UserError(`${realTarget} 是符号链接，拒绝写入（避免覆盖链接指向的文件）`, "SKILL_SYMLINK");
+    }
     // 目标已存在且内容不同：先备份再覆盖，别把用户自己改过的 skill 静默冲掉
-    if (fs.existsSync(target)) {
-      const same = fs.readFileSync(target, "utf8") === fs.readFileSync(builtin, "utf8");
+    if (fs.existsSync(realTarget)) {
+      const same = fs.readFileSync(realTarget, "utf8") === fs.readFileSync(builtin, "utf8");
       if (!same) {
         if (!args.flags.force) {
           throw new UserError(
-            `${target} 已存在且与内置版本不同。\n` +
+            `${realTarget} 已存在且与内置版本不同。\n` +
               `确认要覆盖请加 --force（原文件会备份为 SKILL.md.bak）`,
             "SKILL_EXISTS",
           );
         }
-        fs.copyFileSync(target, `${target}.bak`);
-        log(`${yellow}! 已备份原文件 → ${target}.bak${reset}`);
+        const bak = `${realTarget}.bak`;
+        if (fs.existsSync(bak) && fs.lstatSync(bak).isSymbolicLink()) {
+          throw new UserError(`${bak} 是符号链接，拒绝写入备份`, "SKILL_SYMLINK");
+        }
+        fs.copyFileSync(realTarget, bak);
+        log(`${yellow}! 已备份原文件 → ${bak}${reset}`);
       }
     }
-    fs.copyFileSync(builtin, target);
-    if (args.flags.json) return json({ installed: true, path: target }), 0;
-    log(`${green}✓${reset} skill 已安装 → ${target}`);
+    // 写到同目录临时文件再 rename：rename 不会跟随目标软链，
+    // 万一目标在校验之后被换成软链，也不会顺着链接写穿
+    const staged = `${realTarget}.${process.pid}.tmp`;
+    try {
+      fs.writeFileSync(staged, fs.readFileSync(builtin), { mode: 0o600 });
+      fs.renameSync(staged, realTarget);
+    } finally {
+      fs.rmSync(staged, { force: true });
+    }
+    if (args.flags.json) return json({ installed: true, path: realTarget }), 0;
+    log(`${green}✓${reset} skill 已安装 → ${realTarget}`);
     log(`现在告诉 agent「用 pwish skill 生成一张电商图」即可。`);
     return 0;
   }
@@ -757,7 +778,7 @@ async function downloadWithRetry(url, outDir, base, ext, { retries = 2 } = {}) {
 /** 下载失败里哪些值得重试：网络/超时/5xx 值得，地址不合法、404/403、内容不是图片不值得。 */
 export function isRetryableDownloadError(err) {
   const code = String(err?.code || "");
-  if (code === "BAD_URL" || code === "NOT_IMAGE" || code === "NO_FILE") return false;
+  if (code === "BAD_URL" || code === "NOT_IMAGE" || code === "NO_FILE" || code === "TOO_LARGE") return false;
   const status = Number(err?.status);
   if (!Number.isFinite(status)) return true; // 没状态码 = 网络层问题，值得重试
   if (status === 429) return true; // 限流等一会儿会好

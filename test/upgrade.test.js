@@ -55,8 +55,11 @@ test("发现新版本时后台安装，并提示「下次运行生效」", async
   });
   assert.deepEqual(installed, ["0.21.0"]);
   assert.equal(res.upgrading, true);
-  assert.match(res.notice, /后台升级/);
+  assert.match(res.notice, /后台开始升级/);
   assert.match(res.notice, /下次运行生效/);
+  // 父进程 120ms 就返回，此时 npm 还没跑完：提示只能说「已开始」，不能说「已升级」，
+  // 而且要把日志位置给出来，否则失败时用户没有任何线索
+  assert.match(res.notice, /结果见/);
   assert.equal(JSON.parse(fs.readFileSync(cacheFile, "utf8")).attemptedFor, "0.21.0");
 });
 
@@ -183,12 +186,32 @@ test("Windows 安装命令走 cmd.exe 独立实参，不拼命令串", async () 
   const { installCommand } = await import("../src/upgrade.js");
   const win = installCommand("win32", "1.2.3");
   assert.match(win.cmd, /cmd(\.exe)?$|ComSpec/i);
-  assert.deepEqual(win.args, ["/d", "/s", "/c", "npm.cmd", "install", "-g", "pwish-cli@1.2.3"]);
+  assert.deepEqual(win.args, [
+    "/d",
+    "/s",
+    "/c",
+    "npm.cmd",
+    "install",
+    "-g",
+    "pwish-cli@1.2.3",
+    "--registry=https://registry.npmjs.org/",
+    "--ignore-scripts",
+    "--no-audit",
+    "--no-fund",
+  ]);
   assert.ok(!win.args.join(" ").includes("&&"), "参数里不该出现 shell 连接符");
 
   const posix = installCommand("darwin", "1.2.3");
   assert.equal(posix.cmd, "npm");
-  assert.deepEqual(posix.args, ["install", "-g", "pwish-cli@1.2.3"]);
+  assert.deepEqual(posix.args, [
+    "install",
+    "-g",
+    "pwish-cli@1.2.3",
+    "--registry=https://registry.npmjs.org/",
+    "--ignore-scripts",
+    "--no-audit",
+    "--no-fund",
+  ]);
 });
 
 test("默认缓存路径用 os.homedir()，不依赖 HOME 环境变量（Windows 只有 USERPROFILE）", async () => {

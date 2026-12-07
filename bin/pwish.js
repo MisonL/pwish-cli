@@ -27,6 +27,13 @@ function jsonError(err) {
  * 想取回只能重跑（二次扣费）。这里只打印线索，不做任何网络请求。
  */
 let interrupted = false;
+// `pwish models | head -1` 这类管道会在读端关闭后触发 EPIPE。
+// 没有监听器时按未捕获异常处理，会打出一段带安装路径的堆栈（不是崩溃原因，纯噪音）。
+process.stdout.on("error", (e) => {
+  if (e.code === "EPIPE") process.exit(0);
+  throw e;
+});
+
 process.on("SIGINT", () => {
   if (interrupted) process.exit(130); // 第二次连按就硬退
   interrupted = true;
@@ -41,6 +48,21 @@ process.on("SIGINT", () => {
   process.exit(130);
 });
 
+/**
+ * PWISH_DEBUG 会把接口响应体整个打到终端。响应体里可能出现 credential、
+ * access_key_secret、security_token 这类字段（授权接口的成功体就带），
+ * 一旦被网关包装进错误体就会原样进 CI 日志。按字段名脱敏，不赌服务端形状。
+ */
+function redact(value, depth = 0) {
+  if (depth > 6 || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((v) => redact(v, depth + 1));
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    out[k] = /secret|token|password|authorization|credential/i.test(k) ? "***" : redact(v, depth + 1);
+  }
+  return out;
+}
+
 try {
   const code = await main(process.argv.slice(2));
   process.exitCode = code ?? 0;
@@ -54,7 +76,7 @@ try {
     process.exitCode = err.code === "NO_TOKEN" ? 3 : TASK_LEVEL.has(err.code) ? 1 : 2;
   } else if (err instanceof ApiError) {
     process.stderr.write(`${red}✗ ${err.message}${reset}\n`);
-    if (process.env.PWISH_DEBUG) process.stderr.write(`${JSON.stringify(err.payload, null, 2)}\n`);
+    if (process.env.PWISH_DEBUG) process.stderr.write(`${JSON.stringify(redact(err.payload), null, 2)}\n`);
     process.exitCode = err.code === "UNAUTHORIZED" || err.code === "NO_TOKEN" ? 3 : 1;
   } else {
     process.stderr.write(`${red}✗ ${err?.message || err}${reset}\n`);

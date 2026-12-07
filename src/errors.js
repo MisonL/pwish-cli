@@ -80,7 +80,16 @@ export const ERROR_CODES = {
   // 兜底码：UserError 没显式给 code 时的默认值
   USER_ERROR: { text: "通用用法 / 运行错误", fix: "看 message 里的具体说明" },
   LOGIN_FAILED: { text: "登录接口拒绝了这次登录", fix: "核对账号密码；或改用微信扫码 / --token" },
+  SKILL_SYMLINK: {
+    text: "skill 安装目标是符号链接，已拒绝写入",
+    fix: "换一个 --dir，或先删掉那个软链再装",
+  },
   BAD_URL: { text: "结果地址不合法或被重定向到白名单外", fix: "多为站点异常；稍后重跑，不要手动拼 URL" },
+  TOO_LARGE: { text: "结果文件超过下载上限（50MB）", fix: "文件异常偏大，通常说明服务端返回了错误内容；稍后重跑" },
+  UNEXPECTED_REDIRECT: {
+    text: "接口返回了重定向，已拒绝跟随（防止被带到白名单外的主机）",
+    fix: "多为网关或站点变更；先确认能正常联网，必要时重跑",
+  },
   NOT_IMAGE: { text: "下载内容不是图片（可能是签名过期的错误体）", fix: "稍后重跑该任务" },
   ERROR: { text: "分页 / 子步骤失败（保留原始 code）", fix: "按 message 判断；history 翻页失败可用 --page 重试" },
 

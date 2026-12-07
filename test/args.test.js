@@ -84,6 +84,36 @@ test("CLI skill --install 复制内置 skill 到指定目录", async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("skill --install 拒绝写入符号链接目标（防止顺着链接覆盖任意文件）", async () => {
+  // 改前：existsSync/readFileSync/copyFileSync 全部跟随软链，--dir 指到不受信任的目录
+  // （里面预置了指向 ~/.bashrc 的 SKILL.md 软链）就会把内容写穿到链接目标。
+  const { spawnSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const fs = await import("node:fs");
+
+  const bin = fileURLToPath(new URL("../bin/pwish.js", import.meta.url));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pwish-skill-link-"));
+  const victim = path.join(dir, "victim.txt");
+  fs.writeFileSync(victim, "原始内容");
+  const skillDir = path.join(dir, "pwish");
+  fs.mkdirSync(skillDir);
+  fs.symlinkSync(victim, path.join(skillDir, "SKILL.md"));
+
+  try {
+    const r = spawnSync(process.execPath, [bin, "skill", "--install", "--dir", dir, "--force"], {
+      encoding: "utf8",
+      env: isolatedEnv(),
+    });
+    assert.notEqual(r.status, 0, "软链目标必须被拒绝");
+    assert.match(r.stderr, /符号链接/);
+    assert.equal(fs.readFileSync(victim, "utf8"), "原始内容", "链接指向的文件不能被改写");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("图片工具相关 flag 解析正确", () => {
   const a = parseArgs(["bg", "./p.jpg", "--prompt", "白色台面"]);
   assert.equal(a.flags.prompt, "白色台面");

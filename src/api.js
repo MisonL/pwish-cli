@@ -161,6 +161,10 @@ export function createClient(overrides = {}) {
     try {
       res = await netFetch(url, {
         method,
+        // 接口不需要重定向。默认 follow 会让 aw.aoscdn.com 的 302 把请求带到任意地址
+        // （含 127.0.0.1 与内网，307/308 还会重放 POST body），构成盲 SSRF。
+        // 这里自己判，不跟随：真出现跳转就是接口行为变了，应当报出来而不是悄悄跟过去。
+        redirect: "manual",
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: "application/json",
@@ -184,6 +188,15 @@ export function createClient(overrides = {}) {
     } finally {
       clearTimeout(timer);
     }
+    // 不跟随重定向，所以 3xx 会原样落到这里：给一条能看懂的错误，别让它伪装成普通 HTTP 失败
+    if (res.status >= 300 && res.status < 400) {
+      const loc = String(res.headers?.get?.("location") || "").slice(0, 120);
+      throw new ApiError(`接口返回了重定向（HTTP ${res.status}${loc ? ` → ${loc}` : ""}），已拒绝跟随`, {
+        code: "UNEXPECTED_REDIRECT",
+        payload: { url, status: res.status },
+      });
+    }
+
     // 429 的 Retry-After 必须跟着错误一起出去：网关限流时回的常是 HTML/纯文本，
     // 一旦在这里提前抛错就丢了响应头，重试只能在限流窗口里按默认 400ms 再补一枪
     const withRetryHint = (err) => {

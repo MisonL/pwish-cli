@@ -61,8 +61,14 @@ function toFsPath(u) {
   }
 }
 
-export function shouldAutoUpgrade(env = process.env, { installedGlobally = isGlobalInstall() } = {}) {
+export function shouldAutoUpgrade(
+  env = process.env,
+  { installedGlobally = isGlobalInstall(), isRoot = process.geteuid?.() === 0 } = {},
+) {
   if (env.CI || env.PWISH_NO_AUTO_UPGRADE) return false;
+  // root 下不要无人值守地装包并执行安装流程：sudo 装的全局包很常见，
+  // 一旦来源被污染，代价从「当前用户」变成「整台机器」。
+  if (isRoot) return false;
   if (env.PWISH_ALLOW_LOCAL_UPGRADE === "1") return true;
   const agent = String(env.npm_config_user_agent || "");
   if (/\bnpx\b/.test(agent)) return false;
@@ -81,11 +87,31 @@ export function shouldAutoUpgrade(env = process.env, { installedGlobally = isGlo
  */
 export function installCommand(platform = process.platform, version = "0.0.0") {
   const spec = `pwish-cli@${version}`;
+  // 安装参数必须把「来源」和「行为」都钉死，不能只写一个版本号。
+  //
+  // 原来的命令是裸的 `npm install -g pwish-cli@X`：npm 会按自己的配置加载顺序
+  // （命令行 < 环境变量 < 项目 .npmrc < 用户 .npmrc < 全局）决定从哪下载，
+  // 而项目 .npmrc 来自当前工作目录——在不受信任的仓库里跑任何一条 pwish 命令，
+  // 就可能被 `.npmrc` 里的 registry 指向恶意源，装到一个「版本号相同、内容不同」的包，
+  // 并执行它的安装脚本。版本号是从 npmjs 查的，装却可能来自别处，这个语义是破的。
+  //
+  // 命令行参数的优先级最高，所以下面四个开关能压过任何配置文件和环境变量：
+  //   --registry          与查版本用同一个源，避免「查 A 装 B」
+  //   --ignore-scripts    本包零依赖零脚本，禁掉安装脚本没有任何代价
+  //   --no-audit/--no-fund  后台安装不需要审计和募捐提示，省掉一次网络往返
+  const flags = [
+    "-g",
+    spec,
+    "--registry=https://registry.npmjs.org/",
+    "--ignore-scripts",
+    "--no-audit",
+    "--no-fund",
+  ];
   if (platform === "win32") {
     // /d 跳过 AutoRun，/s 保留引号原样，/c 后只跟一条命令
-    return { cmd: process.env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", "npm.cmd", "install", "-g", spec] };
+    return { cmd: process.env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", "npm.cmd", "install", ...flags] };
   }
-  return { cmd: "npm", args: ["install", "-g", spec] };
+  return { cmd: "npm", args: ["install", ...flags] };
 }
 
 /** Windows 上 npm 是 `npm.cmd`，直接 spawn("npm") 会 ENOENT。 */
@@ -192,6 +218,9 @@ function installDetached(version) {
       const logFd = openUpgradeLog();
       const child = spawn(cmd, args, {
         detached: true,
+        // 不要继承调用者的工作目录：npm 会读 cwd 下的项目级 .npmrc，
+        // 而 pwish 经常在不受信任的仓库里被调用。全局安装与 cwd 无关，隔离没有副作用。
+        cwd: os.tmpdir(),
         // npm 的报错要能看到才诊断得了；写日志文件而不是丢弃。
         // 以前 stdio:"ignore" + 只看 spawn 事件：npm 因权限不足（sudo 装的全局包）
         // 或文件占用而退出非 0 时，CLI 仍然报「已在后台升级」，还把这个版本
@@ -285,7 +314,14 @@ export async function runUpgradeCheck({
     };
   }
   writeCache(cacheFile, { ...readCache(cacheFile), latest, attemptedFor: latest });
-  return { checked, latest, upgrading: true, notice: `发现新版本 ${latest}，已在后台升级（本次仍运行 ${current}，下次运行生效）` };
+  // 只说「已开始」不说「已升级」：父进程 120ms 就返回了，npm 之后仍可能因权限、
+  // 网络或前缀锁失败。说成「已升级」会让用户以为成功，而失败的证据只在日志里。
+  return {
+    checked,
+    latest,
+    upgrading: true,
+    notice: `发现新版本 ${latest}，已在后台开始升级（结果见 ${upgradeLogPath()}；本次仍运行 ${current}，下次运行生效）`,
+  };
 }
 
 export function defaultCacheFile() {

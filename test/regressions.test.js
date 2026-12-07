@@ -606,3 +606,122 @@ test("批量汇总：全成功时 partial/failed 为 0", async () => {
   const { summarizeBatch } = await import("../src/cli.js");
   assert.deepEqual(summarizeBatch([{ ok: true }, { ok: true }], 2), { ok: 2, partial: 0, failed: 0, skipped: 0 });
 });
+
+test("下载 404 抛出的错误带 status，重试判定才不会白等三次", async () => {
+  // 改前：downloadImage 抛的是裸 Error，没挂 status，postDownload 判不出 4xx，
+  // 于是每张坏图都按「网络抖动」重试 3 次。判定函数本身有测试，但真实抛出的对象没测过。
+  const { downloadImage } = await import("../src/tasks.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-dl-404-"));
+  setFetch(async () => ({ ok: false, status: 404, text: async () => "not found" }));
+  try {
+    await assert.rejects(
+      () => downloadImage("https://picwishsz.oss-cn-shenzhen.aliyuncs.com/a.png", dir, "x.png"),
+      (err) => {
+        assert.equal(err.status, 404, "404 必须挂到错误对象上");
+        return true;
+      },
+    );
+    const { isRetryableDownloadError } = await import("../src/cli.js");
+    const err = await downloadImage("https://picwishsz.oss-cn-shenzhen.aliyuncs.com/b.png", dir, "y.png").catch((e) => e);
+    assert.equal(isRetryableDownloadError(err), false, "404 不该被重试");
+  } finally {
+    resetFetch();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("下载有大小上限：超大响应被拒绝，不会整包进内存", async () => {
+  // 改前：下载侧完全没有上限，白名单里任意对象返回几 GB 就会顶爆内存（上传侧早有 20MB 上限）。
+  const { downloadImage } = await import("../src/tasks.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-dl-big-"));
+  const huge = 60 * 1024 * 1024;
+  setFetch(async () => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => String(huge) },
+    arrayBuffer: async () => {
+      throw new Error("不该走到 arrayBuffer：应当在读 content-length 时就拒绝");
+    },
+  }));
+  try {
+    await assert.rejects(
+      () => downloadImage("https://picwishsz.oss-cn-shenzhen.aliyuncs.com/a.png", dir, "x.png"),
+      (err) => {
+        assert.equal(err.code, "TOO_LARGE");
+        return true;
+      },
+    );
+    assert.equal(fs.readdirSync(dir).length, 0, "被拒绝的下载不该留下文件");
+  } finally {
+    resetFetch();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("上传 PUT 不跟随重定向（凭据与图片字节不能被重放到别的主机）", async () => {
+  // 改前：upload.js 的 netFetch 没传 redirect，默认 follow。实测跨源 307 会剥掉
+  // Authorization，但 x-oss-security-token 和整个请求体（图片字节）会被原样重放。
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { uploadFile } = await import("../src/upload.js");
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-up-redir-"));
+  const img = path.join(dir, "a.png");
+  fs.writeFileSync(img, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+
+  const client = {
+    request: async () => ({
+      data: {
+        bucket: "picwishsz",
+        endpoint: "oss-cn-shenzhen.aliyuncs.com",
+        objects: { "a.png": "pub/a.png" },
+        credential: { access_key_id: "id", access_key_secret: "sec", security_token: "tok" },
+      },
+    }),
+  };
+
+  const seen = [];
+  setFetch(async (url, init = {}) => {
+    seen.push({ url: String(url), redirect: init.redirect, method: init.method || "GET" });
+    return { ok: true, status: 200, text: async () => JSON.stringify({ data: { resource_id: "rid" } }) };
+  });
+  try {
+    await uploadFile(client, img);
+    const put = seen.find((c) => c.method === "PUT");
+    assert.ok(put, "应当发出过一次 PUT");
+    assert.equal(put.redirect, "error", "上传不能被重定向带走凭据与图片字节");
+  } finally {
+    resetFetch();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("接口请求不跟随重定向：3xx 直接报 UNEXPECTED_REDIRECT", async () => {
+  // 改前：api.js 也没传 redirect，默认 follow。aw.aoscdn.com 回 302 就能把请求
+  // 带到任意地址（含 127.0.0.1 与内网），307/308 还会重放 POST body —— 盲 SSRF。
+  const { createClient } = await import("../src/api.js");
+  const client = createClient({ apiBase: "https://aw.aoscdn.com/app/picwish", token: TOKEN });
+  const seen = [];
+  setFetch(async (url, init = {}) => {
+    seen.push({ url: String(url), redirect: init.redirect });
+    return {
+      ok: false,
+      status: 302,
+      headers: { get: (k) => (String(k).toLowerCase() === "location" ? "http://127.0.0.1:9/x" : null) },
+      text: async () => "",
+    };
+  });
+  try {
+    await assert.rejects(
+      () => client.request("/vips/all-free-counts"),
+      (err) => {
+        assert.equal(err.code, "UNEXPECTED_REDIRECT");
+        return true;
+      },
+    );
+    assert.equal(seen[0].redirect, "manual", "接口请求必须自己处理重定向，不能默认跟随");
+  } finally {
+    resetFetch();
+  }
+});
