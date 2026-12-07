@@ -61,15 +61,85 @@ function toFsPath(u) {
   }
 }
 
+/**
+ * 把环境变量当布尔值解析。
+ *
+ * 原来直接 `if (env.PWISH_NO_AUTO_UPGRADE)`：`=0` / `=false` / `=no` 这些「我并没有关」
+ * 的写法反而会关掉升级，与文档里「=1 关闭」的直觉相反；反过来
+ * `PWISH_ALLOW_LOCAL_UPGRADE=true` 又不生效。统一白名单，别的值一律当没设。
+ */
+export function envFlag(value, fallback = false) {
+  const raw = String(value ?? "").trim().toLowerCase();
+  if (!raw) return fallback;
+  if (["1", "true", "yes", "on"].includes(raw)) return true;
+  if (["0", "false", "no", "off"].includes(raw)) return false;
+  return fallback;
+}
+
+/**
+ * 升级安装锁。
+ *
+ * 读缓存 → 判断「这版没试过」→ spawn → 写缓存 之间没有互斥：两个 pwish 进程同时结束
+ * （agent 批量调用、多终端、并行脚本）会各自启动一次全局安装，npm 在同一 prefix 下
+ * 并发安装会互相覆盖、抢锁失败。用 wx 独占创建一把锁把整段包起来。
+ * 锁存在但不陈旧时直接跳过本轮——别人正在装，等下次运行即可。
+ */
+function acquireUpgradeLock({ cacheFile = defaultCacheFile(), now = Date.now(), staleMs = 10 * 60_000 } = {}) {
+  // 锁和它保护的状态文件放同一目录：cacheFile 可以被参数覆盖（测试、自定义配置目录），
+  // 锁跟着 cacheFile 走才对得上同一份 update.json。
+  const dir = path.dirname(cacheFile);
+  const lockFile = path.join(dir, "upgrade.lock");
+  const give = { ok: true, release() {} };
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  } catch {
+    return give; // 目录都建不了时不要因为锁而阻断升级
+  }
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const fd = fs.openSync(lockFile, "wx", 0o600);
+      try {
+        fs.writeSync(fd, String(process.pid));
+      } finally {
+        fs.closeSync(fd);
+      }
+      return {
+        ok: true,
+        release() {
+          try {
+            fs.rmSync(lockFile, { force: true });
+          } catch {
+            /* 释放失败不该影响命令结果 */
+          }
+        },
+      };
+    } catch (err) {
+      if (err.code !== "EEXIST") return give;
+      let age = Infinity;
+      try {
+        age = now - fs.statSync(lockFile).mtimeMs;
+      } catch {
+        /* 刚被删掉：重试一次 */
+      }
+      if (age > staleMs) {
+        fs.rmSync(lockFile, { force: true });
+        continue;
+      }
+      return { ok: false, release() {} };
+    }
+  }
+  return { ok: false, release() {} };
+}
+
 export function shouldAutoUpgrade(
   env = process.env,
   { installedGlobally = isGlobalInstall(), isRoot = process.geteuid?.() === 0 } = {},
 ) {
-  if (env.CI || env.PWISH_NO_AUTO_UPGRADE) return false;
+  if (envFlag(env.CI) || envFlag(env.PWISH_NO_AUTO_UPGRADE)) return false;
   // root 下不要无人值守地装包并执行安装流程：sudo 装的全局包很常见，
   // 一旦来源被污染，代价从「当前用户」变成「整台机器」。
   if (isRoot) return false;
-  if (env.PWISH_ALLOW_LOCAL_UPGRADE === "1") return true;
+  if (envFlag(env.PWISH_ALLOW_LOCAL_UPGRADE)) return true;
   const agent = String(env.npm_config_user_agent || "");
   if (/\bnpx\b/.test(agent)) return false;
   if (env.npm_execpath && /node_modules\/npm\/bin\/npx/.test(env.npm_execpath)) return false;
@@ -299,11 +369,17 @@ export async function runUpgradeCheck({
     return { checked, latest };
   }
 
+  // 并发保护：另一个进程正在装时直接跳过，不重复 spawn
+  const lock = acquireUpgradeLock({ cacheFile, now });
+  if (!lock.ok) return { checked, latest };
+
   let started = false;
   try {
     started = await install(latest);
   } catch {
     started = false;
+  } finally {
+    lock.release();
   }
   if (!started) {
     writeCache(cacheFile, { ...readCache(cacheFile), latest, attemptedFor: latest, failedAt: now });

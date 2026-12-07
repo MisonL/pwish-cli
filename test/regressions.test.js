@@ -725,3 +725,119 @@ test("接口请求不跟随重定向：3xx 直接报 UNEXPECTED_REDIRECT", async
     resetFetch();
   }
 });
+
+test("接口地址校验：非 https 且非本机回环一律拒绝（token 不能明文上路）", async () => {
+  // 改前：PWISH_API_BASE 什么值都收，http:// 和任意主机都会收到 Bearer token。
+  const { assertApiBase, createClient } = await import("../src/api.js");
+  for (const ok of ["https://aw.aoscdn.com/app/picwish", "http://127.0.0.1:8080/api", "http://localhost:9000"]) {
+    assert.doesNotThrow(() => assertApiBase(ok), `应当放行：${ok}`);
+  }
+  for (const bad of ["http://evil.test/api", "ftp://x.test/api", "not a url"]) {
+    assert.throws(() => assertApiBase(bad), /接口地址/, `应当拒绝：${bad}`);
+  }
+  // 关键：真正建 client 时也要走这道校验。只测函数本身等于没测调用点——
+  // 函数写得再对，createClient 里不调用它，token 照样发出去。
+  for (const bad of ["http://evil.test/api", "ftp://x.test/api"]) {
+    assert.throws(
+      () => createClient({ apiBase: bad, token: "v2,1,482,deadbeefdeadbeefdeadbeefdeadbeef" }),
+      /接口地址/,
+      `createClient 不该接受 ${bad}`,
+    );
+  }
+});
+
+test("show / download 的 id 带路径分隔符时直接拒绝（不能被打到同 host 的其他接口）", async () => {
+  // 改前：id 直接拼进 URL path，`../../vips/all-free-counts` 会被规范化成别的 API 路径。
+  const { main } = await import("../src/cli.js");
+  for (const cmd of ["show", "download"]) {
+    await assert.rejects(
+      () => main([cmd, "../../vips/all-free-counts"]),
+      (err) => {
+        assert.equal(err.code, "BAD_ID");
+        return true;
+      },
+      `${cmd} 应当拒绝路径穿越形状的 id`,
+    );
+  }
+});
+
+test("结果地址不允许指定端口（https://picwish.cn:6379 不该被放行）", async () => {
+  const { assertSafeUrl } = await import("../src/tasks.js");
+  assert.throws(() => assertSafeUrl("https://picwish.cn:6379/x.png"), /端口/);
+  assert.doesNotThrow(() => assertSafeUrl("https://oss.x.aliyuncs.com/a.png"));
+});
+
+test("轮询遇到鉴权失败立刻停，不按抖动重试 5 次", async () => {
+  // 改前：401 也被当成抖动，重试 5 次 → 多打 5 个无效请求、多等 4×interval。
+  const { pollTask } = await import("../src/tasks.js");
+  let calls = 0;
+  const err = Object.assign(new Error("未登录"), { code: "UNAUTHORIZED" });
+  await assert.rejects(
+    () =>
+      pollTask(
+        async () => {
+          calls += 1;
+          throw err;
+        },
+        { timeoutMs: 5000, intervalMs: 10 },
+      ),
+    (e) => e === err,
+  );
+  assert.equal(calls, 1, "鉴权失败只该请求一次");
+});
+
+test("上传授权缺 credential 时给可读错误，不抛 TypeError", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { uploadFile } = await import("../src/upload.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-up-cred-"));
+  const f = path.join(dir, "a.png");
+  fs.writeFileSync(f, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const client = {
+    request: async () => ({
+      data: { bucket: "picwishsz", endpoint: "oss-cn-shenzhen.aliyuncs.com", objects: { "a.png": "pub/a.png" } },
+    }),
+  };
+  try {
+    await assert.rejects(() => uploadFile(client, f), /credential|凭据/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("上传 key 含点段时明确报错（URL 规范化会让实际路径与签名不一致）", async () => {
+  const { encodeOssKey } = await import("../src/upload.js");
+  assert.throws(() => encodeOssKey("../../x"), /非法路径段/);
+  assert.doesNotThrow(() => encodeOssKey("pub/tasks/a.png"));
+});
+
+test("配置文件损坏时先备份再重写，不静默冲掉原内容", async () => {
+  // 改前：saveConfig 解析失败直接按空配置重写，走 login --token 时用户毫无察觉。
+  // 必须开子进程：CONFIG_DIR 在模块加载时就定了，同进程里改环境变量不生效。
+  const { spawnSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-cfg-corrupt-"));
+  const cfgPath = path.join(dir, "config.json");
+  fs.writeFileSync(cfgPath, "{ 半截 json");
+  try {
+    const mod = fileURLToPath(new URL("../src/config.js", import.meta.url));
+    const script = `const { saveConfig } = await import(${JSON.stringify(mod)});
+saveConfig({ token: "v2,1,482,deadbeefdeadbeefdeadbeefdeadbeef" });`;
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+      encoding: "utf8",
+      env: { ...process.env, PWISH_CONFIG_DIR: dir, PWISH_TOKEN: "" },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    const backups = fs.readdirSync(dir).filter((n) => n.includes(".corrupt-"));
+    assert.equal(backups.length, 1, "应当留下一个损坏备份");
+    assert.match(fs.readFileSync(path.join(dir, backups[0]), "utf8"), /半截 json/);
+    assert.match(fs.readFileSync(cfgPath, "utf8"), /deadbeef/, "新配置应当写入");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

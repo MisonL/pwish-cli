@@ -106,7 +106,7 @@ test("task 查不到合法 id 时退出码 1，且不会抛 ReferenceError", asy
 
 test("download 找不到时给出保留期提示，退出码 1", async () => {
   const api = await startEmptyApi();
-  const res = await runCLIAsync(["download", "definitely-not-an-id"], {
+  const res = await runCLIAsync(["download", "00000000-0000-4000-8000-000000000000"], {
     PWISH_TOKEN: "v2,10000001,482,0123456789abcdef0123456789abcdef",
     PWISH_API_BASE: api.base,
     PWISH_NO_AUTO_UPGRADE: "1",
@@ -127,7 +127,7 @@ test("--json 模式下错误也输出机器可读 JSON（stdout），退出码�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-jsonerr-"));
   try {
     const api = await startEmptyApi();
-    const res = await runCLIAsync(["download", "no-such-id", "--json"], {
+    const res = await runCLIAsync(["download", "00000000-0000-4000-8000-000000000001", "--json"], {
       HOME: dir,
       PWISH_CONFIG_DIR: path.join(dir, "c"),
       PWISH_API_BASE: api.base,

@@ -111,6 +111,11 @@ let jsonMode = false;
 export function setJsonMode(on) {
   jsonMode = Boolean(on);
 }
+/** 供「绕过 log() 直接写 stderr」的地方判断要不要闭嘴（例如 bin 里的升级提示）。 */
+export function isQuiet() {
+  return quiet;
+}
+
 export function isJsonMode() {
   return jsonMode;
 }

@@ -3,7 +3,7 @@ import { main } from "../src/cli.js";
 import { UserError } from "../src/config.js";
 import { ApiError } from "../src/api.js";
 import { runUpgradeCheck } from "../src/upgrade.js";
-import { dim, red, yellow, reset, isJsonMode } from "../src/output.js";
+import { dim, red, yellow, reset, isJsonMode, isQuiet } from "../src/output.js";
 import { liveTaskIds } from "../src/tasks.js";
 
 /** --json 时错误也要机器可读：stdout 输出 {error:{code,message}}，人看的版本仍走 stderr。 */
@@ -93,7 +93,8 @@ try {
   if (!skip) {
     try {
       const result = await runUpgradeCheck();
-      if (result?.notice) process.stderr.write(`${dim}${result.notice}${reset}\n`);
+      // 走 --quiet 时不要绕过 output 层直接写 stderr：脚本只要结果，提示是噪音
+      if (result?.notice && !isQuiet()) process.stderr.write(`${dim}${result.notice}${reset}\n`);
     } catch {
       /* 升级检查永远不影响命令本身的退出码 */
     }

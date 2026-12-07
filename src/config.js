@@ -40,11 +40,27 @@ export function saveConfig(patch) {
   // 不能被写进配置文件，否则一次 CI 运行就会把临时 token 固化下来。
   let file = {};
   if (fs.existsSync(CONFIG_PATH)) {
+    let raw;
     try {
-      const parsed = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
+      raw = fs.readFileSync(CONFIG_PATH, "utf8");
+      const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) file = parsed;
+      else throw new Error("不是对象");
     } catch {
-      file = {}; // 损坏时按空配置重写，loadConfig 已经负责报错提示
+      // 损坏时不能静默按空配置重写：走 login --token 这类不经过 loadConfig 的路径时，
+      // 用户会以为登录成功，实际把原有配置整体冲掉了，而且看不到任何提示。
+      // 先把坏文件改名留证，再继续写——数据不丢，后续也能人工翻回去。
+      const backup = `${CONFIG_PATH}.corrupt-${Date.now()}`;
+      try {
+        fs.renameSync(CONFIG_PATH, backup);
+        // 直接写到 stderr：这里在 saveConfig 里，不能依赖调用方一定已配置输出层
+        process.stderr.write(`! 配置文件损坏，已备份为 ${backup}，将重新生成\n`);
+      } catch {
+        throw new UserError(
+          `配置文件损坏且无法备份：${CONFIG_PATH}。请手动备份后删除它，再重新执行 pwish login。`,
+          "BAD_CONFIG",
+        );
+      }
     }
   }
   const next = { ...DEFAULTS, ...file, ...patch };

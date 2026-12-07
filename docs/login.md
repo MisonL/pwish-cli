@@ -61,7 +61,7 @@ pwish login
 |---|---|
 | `PWISH_TOKEN` | 临时覆盖 token |
 | `PWISH_OUT` | 默认输出目录 |
-| `PWISH_API_BASE` | 覆盖接口域名（默认 `https://aw.aoscdn.com/app/picwish`） |
+| `PWISH_API_BASE` | 覆盖接口域名（默认 `https://aw.aoscdn.com/app/picwish`）；必须是 https，仅本机回环可用 http |
 | `PWISH_PASSPORT_BASE` | 覆盖账号登录接口域名 |
 | `PWISH_CONFIG_DIR` | 覆盖配置目录 |
 | `PWISH_DEBUG` | 出错时打印原始响应/堆栈 |

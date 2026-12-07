@@ -110,10 +110,31 @@ export function isRetryable(err) {
   return err.code === "BAD_RESPONSE" && Number(err.status ?? 0) >= 500;
 }
 
+/**
+ * 接口根地址校验。
+ *
+ * `PWISH_API_BASE` 是公开的覆盖入口，这个地址上会带 `Authorization: Bearer <token>`。
+ * 原来什么值都收：`http://...` 会让 token 明文上路，任意主机都会收到 token。
+ * 这里要求 https；仅对本机回环放开 http，方便本地假服务与调试。
+ */
+export function assertApiBase(raw) {
+  let u;
+  try {
+    u = new URL(String(raw));
+  } catch {
+    throw new UserError(`接口地址不合法：${String(raw).slice(0, 120)}`, "BAD_API_BASE");
+  }
+  const loopback = ["127.0.0.1", "localhost", "[::1]", "::1"].includes(u.hostname);
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && loopback)) {
+    throw new UserError(`接口地址必须是 https（本机回环可用 http）：${u.origin}`, "BAD_API_BASE");
+  }
+  return `${u.toString().replace(/\/$/, "")}`;
+}
+
 export function createClient(overrides = {}) {
   const cfg = { ...loadConfig(), ...overrides };
   const token = resolveToken(cfg);
-  const base = `${cfg.apiBase.replace(/\/$/, "")}`;
+  const base = assertApiBase(cfg.apiBase);
   const common = new URLSearchParams({
     product_id: String(cfg.productId),
     language: cfg.language || "zh",

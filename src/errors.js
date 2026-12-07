@@ -84,6 +84,10 @@ export const ERROR_CODES = {
     text: "skill 安装目标是符号链接，已拒绝写入",
     fix: "换一个 --dir，或先删掉那个软链再装",
   },
+  BAD_API_BASE: {
+    text: "接口地址不合法或不是 https",
+    fix: "PWISH_API_BASE 必须是 https 地址（本机回环可用 http）",
+  },
   BAD_URL: { text: "结果地址不合法或被重定向到白名单外", fix: "多为站点异常；稍后重跑，不要手动拼 URL" },
   TOO_LARGE: { text: "结果文件超过下载上限（50MB）", fix: "文件异常偏大，通常说明服务端返回了错误内容；稍后重跑" },
   UNEXPECTED_REDIRECT: {

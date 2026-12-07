@@ -759,11 +759,17 @@ function toolOptions(name, args, image) {
  * 生成成功但下载失败时，额度已经消耗掉了——这时候把 URL 丢掉、整个命令失败是最糟的体验。
  * 所以下载失败要收集起来，最后连同 URL 一起报给用户，让他们能自己去取。
  */
-async function downloadWithRetry(url, outDir, base, ext, { retries = 2 } = {}) {
+async function downloadWithRetry(url, outDir, base, ext, { retries = 2, deadlineMs = 240_000 } = {}) {
+  // 单次尝试本身没有总时限的来源：每一跳重定向各给 120s，最多 6 跳 → 12 分钟；
+  // 再叠 3 次重试就是 36 分钟，套图 20 张能拖上几小时。这里给整张图一个总预算，
+  // 超了就按失败上报（URL 会随错误一起给用户，可以自己取）。
+  const startedAt = Date.now();
   let last;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
+    const remaining = deadlineMs - (Date.now() - startedAt);
+    if (remaining <= 0) break;
     try {
-      return await downloadImage(url, outDir, base, ext);
+      return await downloadImage(url, outDir, base, ext, { timeoutMs: Math.min(120_000, remaining) });
     } catch (err) {
       last = err;
       // 只重试「可能一会儿就好」的错误：结果地址不合法（白名单/格式）重试三次也不会变，
@@ -771,6 +777,11 @@ async function downloadWithRetry(url, outDir, base, ext, { retries = 2 } = {}) {
       if (!isRetryableDownloadError(err)) break;
       if (attempt < retries) await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
     }
+  }
+  if (!last && Date.now() - startedAt >= deadlineMs) {
+    const timeoutErr = new Error(`下载总时长超过 ${Math.round(deadlineMs / 1000)}s：${String(url).slice(0, 120)}`);
+    timeoutErr.code = "TIMEOUT";
+    throw timeoutErr;
   }
   throw last;
 }
@@ -2129,6 +2140,9 @@ async function cmdHistory(args) {
 async function cmdShow(args) {
   const convId = args._[1] || args.flags.conv;
   if (!convId) throw new UserError("用法：pwish show <conversation_id>");
+  // id 会被拼进 URL path。不校验形状时 `../../vips/all-free-counts` 会被 URL 规范化，
+  // 打到同一 host 下的另一个接口（带 Bearer）。不用换主机就够糟了，先按已知形状卡住。
+  if (!looksLikeTaskId(convId)) throw new UserError(`id 格式不像任务 / 会话 id：${convId}`, "BAD_ID");
   const client = clientFromConfig(args.flags);
   const data = await getConversation(client, convId);
   const items = (data?.items || []).map((item) => ({
@@ -2156,6 +2170,8 @@ async function cmdShow(args) {
 async function cmdDownload(args) {
   const id = args._[1];
   if (!id) throw new UserError("用法：pwish download <task_id|conversation_id> [-o dir]");
+  // 同上：id 直接进 URL path，形状必须先卡住
+  if (!looksLikeTaskId(id)) throw new UserError(`id 格式不像任务 / 会话 id：${id}`, "BAD_ID");
   const client = clientFromConfig(args.flags);
   const outDir = resolveOutDir(args, { willDownload: !args.flags["no-download"] });
   const resolved = await resolveTask(client, id);

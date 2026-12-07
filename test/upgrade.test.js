@@ -316,3 +316,57 @@ test("源码里没有未定义的 CONFIG_DIR 引用（check.js 只查语法，�
   const defined = /(?:const|let|var|function)\s+CONFIG_DIR\b/.test(src);
   assert.ok(defined, "CONFIG_DIR 被引用了但本文件没有定义（运行到那行才会 ReferenceError）");
 });
+
+test("布尔开关按白名单解析：=0 / =false 不再误关，=true 能开", async () => {
+  // 改前：`if (env.PWISH_NO_AUTO_UPGRADE)` 让 =0/=false 反而关掉升级；
+  // 而 PWISH_ALLOW_LOCAL_UPGRADE=true 又不被识别（只认 ===\"1\"）。
+  const { shouldAutoUpgrade } = await import("../src/upgrade.js");
+  const base = { npm_config_user_agent: "npm/10", npm_execpath: "/x/npm-cli.js" };
+  const on = (env, opts) => shouldAutoUpgrade(env, { installedGlobally: true, isRoot: false, ...opts });
+
+  assert.equal(on({ ...base, PWISH_NO_AUTO_UPGRADE: "0" }), true);
+  assert.equal(on({ ...base, PWISH_NO_AUTO_UPGRADE: "false" }), true);
+  assert.equal(on({ ...base, PWISH_NO_AUTO_UPGRADE: "1" }), false);
+  assert.equal(on({ ...base, PWISH_NO_AUTO_UPGRADE: "yes" }), false);
+  assert.equal(on({ ...base, CI: "false" }), true);
+  assert.equal(on({ ...base, CI: "true" }), false);
+  assert.equal(
+    shouldAutoUpgrade({ ...base, PWISH_ALLOW_LOCAL_UPGRADE: "true" }, { installedGlobally: false, isRoot: false }),
+    true,
+  );
+});
+
+test("并发升级有锁：另一个进程刚建了锁时不再启动第二次安装", async (t) => {
+  // 改前：读缓存→判断→spawn→写缓存 之间没有互斥，两个 pwish 进程同时结束会各装一遍，
+  // npm 在同一 prefix 下并发安装会互相覆盖、抢锁失败。
+  const cacheFile = tmpCache(t);
+  const lockFile = path.join(path.dirname(cacheFile), "upgrade.lock");
+  fs.writeFileSync(lockFile, String(process.pid));
+
+  const installed = [];
+  const res = await runUpgradeCheck({
+    current: "0.20.10",
+    cacheFile,
+    env: {},
+    installedGlobally: true,
+    fetchImpl: fetchReturning("0.21.0"),
+    install: (v) => installed.push(v),
+  });
+  assert.deepEqual(installed, [], "锁在时不该启动安装");
+  assert.equal(res.upgrading, undefined);
+
+  // 陈旧锁（10 分钟以上）要被清掉并照常升级
+  const old = Date.now() - 11 * 60_000;
+  fs.utimesSync(lockFile, new Date(old), new Date(old));
+  const res2 = await runUpgradeCheck({
+    current: "0.20.10",
+    cacheFile,
+    env: {},
+    installedGlobally: true,
+    fetchImpl: fetchReturning("0.21.0"),
+    install: (v) => installed.push(v),
+  });
+  assert.deepEqual(installed, ["0.21.0"], "陈旧锁应被清理后继续升级");
+  assert.equal(res2.upgrading, true);
+  assert.equal(fs.existsSync(lockFile), false, "升级结束后锁要释放");
+});

@@ -26,6 +26,10 @@ export async function pollTask(
       data = await fetcher();
       errorCount = 0;
     } catch (err) {
+      // 鉴权失败和参数错误重试也不会变好：401 每次都失败，重试 5 次只是
+      // 多打 5 个无效请求、多等 4×interval（默认 12s）。直接抛。
+      const fatal = ["UNAUTHORIZED", "INVALID_PARAM", "BAD_ID", "NO_TOKEN"];
+      if (fatal.includes(String(err?.code || "")) || Number(err?.status) === 401 || Number(err?.status) === 403) throw err;
       errorCount += 1;
       if (errorCount >= maxConsecutiveErrors) throw err;
       await new Promise((r) => setTimeout(r, intervalMs));
@@ -309,6 +313,9 @@ export function assertSafeUrl(raw) {
       throw bad;
   }
   if (parsed.protocol !== "https:") throw new Error(`只允许 https 结果地址：${parsed.protocol}`);
+  // 只允许默认端口。白名单是「可注册域后缀」，不放宽端口的话
+  // https://picwish.cn:6379/ 这类地址会被放行——它仍然是 https，但打的是别的服务。
+  if (parsed.port) throw new Error(`结果地址不允许指定端口：${parsed.port}`);
   if (!ALLOWED_HOSTS.some((re) => re.test(parsed.hostname))) {
     throw new Error(`结果地址域名不在白名单：${parsed.hostname}`);
   }

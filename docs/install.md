@@ -53,5 +53,12 @@ npm i -g pwish-cli@latest        # 手动升级
 - 检查与安装都在命令**跑完之后**进行，不拖慢命令本身；stdout 不会被提示污染。
   代价是每 24 小时第一次运行会为「查一次版本」多等约 0.3–1.5 秒（超时上限 1.5s），`--version`/`help` 等纯本地命令会跳过
 - `--version` / `help` / `models` / `skill` / `logout` 这类瞬时命令跳过检查（不为查版本多等一次网络）
-- `CI=true` 或 `PWISH_NO_AUTO_UPGRADE=1` 时完全跳过
+- `CI=true` 或 `PWISH_NO_AUTO_UPGRADE=1` 时完全跳过。这两个开关按**布尔白名单**解析：
+  `1/true/yes/on` 算开，`0/false/no/off` 算关，其他值当没设——写 `=0` 不会反而把升级关掉
+- 安装固定从 `registry.npmjs.org` 拉（与查版本同源），并禁用 npm 安装脚本
+  （`ignore-scripts`）：本包零依赖零脚本，禁掉没有代价；不这么做的话，
+  项目级 `.npmrc` 就能把安装指到别的源并执行脚本
+- 子进程的工作目录隔离到临时目录，读不到当前仓库的 `.npmrc`
+- 以 root 运行（`sudo pwish`）时不自动升级
+- 多个 pwish 进程同时结束时只会有一次真正安装（配置目录下的 `upgrade.lock`）
 - Windows 下用 `npm.cmd` 后台安装（不会弹控制台窗口），缓存目录与配置目录一致（`%USERPROFILE%\.config\pwish`）

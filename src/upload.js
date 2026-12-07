@@ -50,8 +50,17 @@ const UPLOAD_MEMO_LIMIT = 200; // 批量跑上千张图时，避免缓存无限�
  * 交给 URL 的 pathname 做编码，顺带保住 key 里已有的 %xx（不会二次编码）。
  */
 export function encodeOssKey(key) {
+  const raw = String(key);
+  // `.` / `..` 段会被 URL 规范化掉（`/../../x` 变成 `/x`），实际请求路径就和签名用的
+  // key 不一致 → SignatureDoesNotMatch，重试也没用。点段在这里没有合法用途（OSS key
+  // 由服务端下发），直接拒绝，别让「路径被悄悄改写」变成一个难查的上传失败。
+  //
+  // 必须查**原始 key**：赋值给 u.pathname 之后规范化就已经发生了，查结果是白查。
+  if (raw.split("/").some((seg) => seg === "." || seg === "..")) {
+    throw new Error(`上传 key 含非法路径段：${raw.slice(0, 100)}`);
+  }
   const u = new URL("https://placeholder/");
-  u.pathname = `/${key}`;
+  u.pathname = `/${raw}`;
   return u.pathname.replace(/^\//, "");
 }
 
@@ -85,9 +94,37 @@ export async function uploadFile(client, file, prefix = "pub/tasks/input/llm_cha
   }
 }
 
+/**
+ * 按 fd 读，并在读的过程中数字节。
+ *
+ * 原来先 statSync 判 20MB 再 readFileSync：两步之间文件被追加/替换时上限会被绕过，
+ * 而且真要读过一个大文件才有机会发现。改成打开后按块读，超限立刻停。
+ */
+function readFileCapped(abs, limit) {
+  const fd = fs.openSync(abs, "r");
+  try {
+    const chunks = [];
+    let total = 0;
+    const buf = Buffer.allocUnsafe(1024 * 1024);
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null);
+      if (!n) break;
+      total += n;
+      if (total > limit) {
+        const err = new UserError(`文件超过 20MB 上限：${abs}\n可以先压缩/裁剪再上传`, "FILE_TOO_LARGE");
+        throw err;
+      }
+      chunks.push(Buffer.from(buf.subarray(0, n)));
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 async function performUpload(client, abs, prefix) {
   const name = path.basename(abs);
-  const body = fs.readFileSync(abs);
+  const body = readFileCapped(abs, 20 * 1024 * 1024);
   const mime = mimeOf(abs);
 
   const auth = await client.request("authorizations/oss", {
@@ -113,6 +150,17 @@ async function performUpload(client, abs, prefix) {
   if (!/^oss-[a-z0-9-]+\.aliyuncs\.com$/i.test(endpoint)) {
     throw new Error(`上传授权返回了意外的 OSS endpoint：${endpoint.slice(0, 80)}`);
   }
+  // 服务端不回 credential 时，后面会在 data.credential.security_token 上抛 TypeError，
+  // 错误信息里只有内部字段名，用户完全不知道发生了什么。先显式检查。
+  const cred = data.credential;
+  if (!cred || typeof cred !== "object") {
+    const keys = Object.keys(data || {}).join(", ");
+    throw new Error(`上传授权未返回临时候选凭据（响应字段：${keys || "无"}）`);
+  }
+  for (const f of ["access_key_id", "access_key_secret", "security_token"]) {
+    if (!cred[f]) throw new Error(`上传授权缺少字段：credential.${f}`);
+  }
+
   const host = `${bucket}.${endpoint}`;
   // key 直接拼进 URL 会出事：`#` 之后被当成 fragment、`?` 之后被当成查询串，
   // 实际请求路径就和签名用的 key 不一致 → SignatureDoesNotMatch，且重试无效。
