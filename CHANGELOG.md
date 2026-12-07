@@ -20,6 +20,18 @@
   出现在授权 URL 里），不是 AppSecret；本项目既没有对应密钥也没有轮换权限。
   处置理由写在告警的 resolution comment 里，随时可重开
 
+## [0.34.12] - 2026-12-07
+
+纯测试修复，包内代码与 0.34.11 完全一致。发这一版是为了让 `v0.34.11` 之后
+「签出 tag 跑测试」不再在 Windows 上失败。
+
+### Fixed
+
+- 0.34.11 里新增的「配置损坏时先备份」用例用子进程执行
+  `import("D:\...\config.js")`；Windows 的 ESM loader 只接受 `file/data/node`
+  三种 scheme，绝对路径必须是 `file://` URL，于是 CI 的 windows job 红了，而 Ubuntu
+  三个版本全绿。改用 `pathToFileURL().href`
+
 ## [0.34.11] - 2026-12-07
 
 上一版列出的「已知但未处理」项全部处理完。这版之后没有已知未修的安全项。
