@@ -816,7 +816,7 @@ test("配置文件损坏时先备份再重写，不静默冲掉原内容", async
   // 改前：saveConfig 解析失败直接按空配置重写，走 login --token 时用户毫无察觉。
   // 必须开子进程：CONFIG_DIR 在模块加载时就定了，同进程里改环境变量不生效。
   const { spawnSync } = await import("node:child_process");
-  const { fileURLToPath } = await import("node:url");
+  const { fileURLToPath, pathToFileURL } = await import("node:url");
   const fs = await import("node:fs");
   const os = await import("node:os");
   const path = await import("node:path");
@@ -825,7 +825,9 @@ test("配置文件损坏时先备份再重写，不静默冲掉原内容", async
   const cfgPath = path.join(dir, "config.json");
   fs.writeFileSync(cfgPath, "{ 半截 json");
   try {
-    const mod = fileURLToPath(new URL("../src/config.js", import.meta.url));
+    // 必须转成 file:// URL：Windows 上动态 import 的绝对路径写成 D:\... 会报
+    // ERR_UNSUPPORTED_ESM_URL_SCHEME（只有 file/data/node 三种 scheme 能用）
+    const mod = pathToFileURL(fileURLToPath(new URL("../src/config.js", import.meta.url))).href;
     const script = `const { saveConfig } = await import(${JSON.stringify(mod)});
 saveConfig({ token: "v2,1,482,deadbeefdeadbeefdeadbeefdeadbeef" });`;
     const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
