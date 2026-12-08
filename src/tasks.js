@@ -12,6 +12,15 @@ import { randomBytes } from "node:crypto";
  * 生成任务动辄几分钟，期间偶发的网络抖动不该让整个任务作废：
  * 查询抛错会先重试，只有连续 `maxConsecutiveErrors` 次失败才放弃。
  */
+/**
+ * 退避抖动：多个 worker 同时失败时，固定间隔会让它们同步重试、一起撞上去。
+ * ±20% 就够打散，别引入依赖。
+ */
+export function jitter(ms) {
+  const delta = ms * 0.2;
+  return Math.max(0, Math.round(ms - delta + Math.random() * delta * 2));
+}
+
 export async function pollTask(
   fetcher,
   { timeoutMs = 300_000, intervalMs = 3000, onProgress, maxConsecutiveErrors = 5 } = {},
@@ -32,7 +41,7 @@ export async function pollTask(
       if (fatal.includes(String(err?.code || "")) || Number(err?.status) === 401 || Number(err?.status) === 403) throw err;
       errorCount += 1;
       if (errorCount >= maxConsecutiveErrors) throw err;
-      await new Promise((r) => setTimeout(r, intervalMs));
+      await new Promise((r) => setTimeout(r, jitter(intervalMs)));
       continue;
     }
     if (!data) {
@@ -374,6 +383,39 @@ export function assertSafeUrl(raw) {
  * 所以：先写 `.part`，再 `link` 到最终名字。`link` 是原子的，目标已存在会 EEXIST，
  * 既拿到「不覆盖」的语义，又保证「要么完整、要么不存在」。
  */
+/**
+ * 把已写好的临时文件放到一个「不被占用」的最终名字。
+ *
+ * 优先硬链接（原子、不覆盖、目标已存在则 EEXIST）；文件系统不支持时退回
+ * `copyFileSync(..., COPYFILE_EXCL)`——同样保证不覆盖，代价是拷贝期间崩溃会留下半截文件，
+ * 这是 SMB/exFAT 这类环境的已知折衷（buf 版走的是「独占创建再写」）。
+ */
+export function placeUnique(tmp, file) {
+  const dir = path.dirname(file);
+  const ext = path.extname(file);
+  const stem = path.basename(file, ext);
+  for (let i = 0; i < 1000; i += 1) {
+    const candidate = i === 0 ? file : path.join(dir, `${stem}-${i}${ext}`);
+    try {
+      fs.linkSync(tmp, candidate);
+      return candidate;
+    } catch (err) {
+      if (err.code === "EEXIST") continue;
+      if (["EPERM", "ENOSYS", "EXDEV", "EACCES", "ENOTSUP", "EOPNOTSUPP", "EMLINK"].includes(err.code)) {
+        try {
+          fs.copyFileSync(tmp, candidate, fs.constants.COPYFILE_EXCL);
+          return candidate;
+        } catch (copyErr) {
+          if (copyErr.code === "EEXIST") continue;
+          throw copyErr;
+        }
+      }
+      throw err;
+    }
+  }
+  throw new Error(`同名文件过多，无法落盘：${file}`);
+}
+
 export function writeFileUnique(file, buf) {
   const dir = path.dirname(file);
   const ext = path.extname(file);
@@ -443,38 +485,6 @@ function writeExclusive(candidate, stem, ext, dir, buf, start) {
 /** 单个结果文件的下载上限。图片工具不会产出这么大的文件，超过就是异常而不是正常结果。 */
 const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
 
-/**
- * 有上限地读完响应体。
- * 不能用 res.arrayBuffer()：白名单里任意对象（含别人 bucket 里的）返回几 GB 就会顶爆内存，
- * 而下载路径此前没有任何上限，和上传侧的 20MB 上限不对称。
- */
-async function readBodyCapped(res, limit, urlForMsg) {
-  const reader = res.body?.getReader?.();
-  if (!reader) {
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length > limit) {
-      const err = new Error(`结果文件过大（超过 ${limit / 1048576} MB）：${urlForMsg.slice(0, 120)}`);
-      err.code = "TOO_LARGE";
-      throw err;
-    }
-    return buf;
-  }
-  const chunks = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.length;
-    if (total > limit) {
-      await reader.cancel().catch(() => {});
-      const err = new Error(`结果文件过大（超过 ${limit / 1048576} MB）：${urlForMsg.slice(0, 120)}`);
-      err.code = "TOO_LARGE";
-      throw err;
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks);
-}
 
 export async function downloadImage(url, outDir, basename, fallbackExt = ".png", { timeoutMs = 120_000 } = {}) {
   fs.mkdirSync(outDir, { recursive: true });
@@ -527,18 +537,69 @@ export async function downloadImage(url, outDir, basename, fallbackExt = ".png",
     tooBig.code = "TOO_LARGE";
     throw tooBig;
   }
-  // 不能直接 arrayBuffer()：白名单里任意对象（包括别人 bucket 里的）返回几 GB 会把内存顶爆。
-  // 边读边数，超限立刻断开。
-  const buf = await readBodyCapped(res, MAX_DOWNLOAD_BYTES, safeUrl);
-  // HTTP 200 + XML/JSON 错误体（签名过期等）不能当图片落盘
-  assertImageBytes(buf, safeUrl);
-  // URL 的扩展名并不可靠（第三方 CDN 常返回 image/jpeg 却挂着 .png）。
-  // 扩展名跟着真实字节走，别让 .png 里装着 JPEG。
-  const sniffed = sniffImageExt(buf);
-  const sniffedFile =
-    sniffed && path.extname(file).toLowerCase() !== sniffed ? `${file.slice(0, -path.extname(file).length)}${sniffed}` : file;
-  const finalFile = writeFileUnique(sniffedFile, buf);
-  return { file: finalFile, bytes: buf.length };
+  // 边下边写盘：整包进内存时，--concurrency 4 的批量峰值能到 4x50MB。
+  // 只保留开头 64 字节做魔数校验（足够覆盖 png/jpg/webp/gif/bmp）。
+  const dir = path.dirname(file);
+  const tmp = path.join(dir, `.pwish-${process.pid}-${randomBytes(6).toString("hex")}.part`);
+  try {
+    const { head, total } = await streamBodyToTemp(res, tmp, MAX_DOWNLOAD_BYTES, safeUrl);
+    // HTTP 200 + XML/JSON 错误体（签名过期等）不能当图片落盘
+    assertImageBytes(head, safeUrl);
+    // URL 的扩展名并不可靠（第三方 CDN 常返回 image/jpeg 却挂着 .png）。
+    // 扩展名跟着真实字节走，别让 .png 里装着 JPEG。
+    const sniffed = sniffImageExt(head);
+    const sniffedFile =
+      sniffed && path.extname(file).toLowerCase() !== sniffed
+        ? `${file.slice(0, -path.extname(file).length)}${sniffed}`
+        : file;
+    return { file: placeUnique(tmp, sniffedFile), bytes: total };
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+/** 把响应体写到临时文件，返回总字节数和开头一段（供魔数校验）。 */
+async function streamBodyToTemp(res, tmp, limit, urlForMsg) {
+  const tooLarge = (size) => {
+    const shown = size ? `${Math.round(size / 1048576)} MB，` : "";
+    const err = new Error(`结果文件过大（${shown}上限 ${limit / 1048576} MB）：${urlForMsg.slice(0, 120)}`);
+    err.code = "TOO_LARGE";
+    return err;
+  };
+  const fd = fs.openSync(tmp, "wx", 0o600);
+  let total = 0;
+  const head = [];
+  let headLen = 0;
+  const keepHead = (chunk) => {
+    if (headLen >= 64) return;
+    const take = chunk.subarray(0, 64 - headLen);
+    head.push(Buffer.from(take));
+    headLen += take.length;
+  };
+  try {
+    const reader = res.body?.getReader?.();
+    if (!reader) {
+      // 没有可读流（部分运行时 / 假响应）：退回整包读，上限照样卡住
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length > limit) throw tooLarge(buf.length);
+      fs.writeSync(fd, buf);
+      return { head: buf.subarray(0, 64), total: buf.length };
+    }
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > limit) {
+        await reader.cancel().catch(() => {});
+        throw tooLarge(total);
+      }
+      keepHead(value);
+      fs.writeSync(fd, value);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return { head: Buffer.concat(head), total };
 }
 
 /** 套图 / 详情图任务（tasks/login/suite/{id}），返回含 items 的原始 data。 */

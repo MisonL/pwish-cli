@@ -53,6 +53,7 @@ import {
   verifyToken,
   resolveTask,
   taskImageUrls,
+  jitter,
 } from "./tasks.js";
 import { summarizeQuota, preflight, hasCredits, toolRemainOf, modelRemain } from "./quota.js";
 
@@ -783,7 +784,8 @@ async function downloadWithRetry(url, outDir, base, ext, { retries = 2, deadline
       // 只重试「可能一会儿就好」的错误：结果地址不合法（白名单/格式）重试三次也不会变，
       // 只会让每张坏图白等 3×120s
       if (!isRetryableDownloadError(err)) break;
-      if (attempt < retries) await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+      // 加抖动：批量时 4 个 worker 同一秒失败会同一秒重试，把限流再撞一次
+      if (attempt < retries) await new Promise((r) => setTimeout(r, jitter(500 * (attempt + 1))));
     }
   }
   if (!last && Date.now() - startedAt >= deadlineMs) {

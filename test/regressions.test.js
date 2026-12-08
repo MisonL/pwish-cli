@@ -910,3 +910,100 @@ test("结构守卫：所有建任务的模块都必须走带登记的轮询", as
   // tools.js 的 create() 在建单成功后立刻登记，覆盖「建完还没开始轮询」的窗口
   assert.match(fs.readFileSync(root + "tools.js", "utf8"), /trackTaskId\(taskId\)/);
 });
+
+test("下载走流式写入：不把整张图读进内存，字节数与文件一致", async () => {
+  // 改前是整包 arrayBuffer 再落盘：--concurrency 4 的批量峰值能到 4x50MB。
+  // 这里用真实 ReadableStream 覆盖流式路径（假响应只有 arrayBuffer 走的是回退分支）。
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { downloadImage } = await import("../src/tasks.js");
+  const { setFetch, resetFetch } = await import("../src/net.js");
+
+  const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  const chunks = [new Uint8Array(PNG_HEAD), new Uint8Array(1024).fill(7), new Uint8Array(2048).fill(9)];
+  const expected = chunks.reduce((n, c) => n + c.length, 0);
+
+  setFetch(async () => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    body: new ReadableStream({
+      start(controller) {
+        for (const c of chunks) controller.enqueue(c);
+        controller.close();
+      },
+    }),
+  }));
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-stream-"));
+  try {
+    const res = await downloadImage("https://oss-cn-shenzhen.aliyuncs.com/a.png", dir, "a", ".png");
+    assert.equal(res.bytes, expected, "返回的字节数要等于流的总长度");
+    assert.equal(fs.statSync(res.file).size, expected, "落盘大小必须一致");
+    assert.equal(fs.readFileSync(res.file).subarray(0, 8).toString("hex"), Buffer.from(PNG_HEAD).toString("hex"));
+    assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith(".part")), [], "不应残留 .part");
+  } finally {
+    resetFetch();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("流式下载超限：中途断开并抛 TOO_LARGE，不留半截文件", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { downloadImage } = await import("../src/tasks.js");
+  const { setFetch, resetFetch } = await import("../src/net.js");
+
+  let pulled = 0;
+  let cancelled = false;
+  const chunk = new Uint8Array(8 * 1024 * 1024); // 8MB
+  chunk.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  setFetch(async () => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    body: new ReadableStream({
+      pull(controller) {
+        pulled += 1;
+        if (pulled > 20) return controller.close(); // 上限 50MB，20x8MB=160MB
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    }),
+  }));
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-stream2-"));
+  try {
+    await assert.rejects(
+      () => downloadImage("https://oss-cn-shenzhen.aliyuncs.com/big.png", dir, "big", ".png"),
+      (err) => {
+        assert.equal(err.code, "TOO_LARGE");
+        return true;
+      },
+    );
+    assert.deepEqual(fs.readdirSync(dir), [], "超限时不该留下任何文件");
+    assert.ok(pulled < 20, `超限后应当立刻停止读取，实际拉了 ${pulled} 块`);
+    // 不 cancel 的话响应体一直挂着：批量里几张超大结果就能占住一批连接
+    assert.equal(cancelled, true, "超限后必须主动取消响应流");
+  } finally {
+    resetFetch();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("重试退避带抖动：落在 ±20% 区间内，且不是常数", async () => {
+  const { jitter } = await import("../src/tasks.js");
+  const base = 1000;
+  const samples = Array.from({ length: 200 }, () => jitter(base));
+  for (const v of samples) {
+    assert.ok(v >= 800 && v <= 1200, `抖动越界：${v}`);
+    assert.ok(Number.isInteger(v), "应当返回整数毫秒");
+  }
+  // 固定值等于没抖动：多个 worker 还是会同步重试
+  assert.ok(new Set(samples).size > 1, "抖动必须产生不同值");
+  assert.equal(jitter(0), 0, "0 不该变成负数或非零");
+});
