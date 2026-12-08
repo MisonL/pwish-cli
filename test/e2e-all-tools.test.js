@@ -315,3 +315,36 @@ test("每个工具的轮询都把 onProgress 透传下去（漏了会全程黑�
   const missing = polls.filter((c) => !c.includes("onProgress"));
   assert.deepEqual(missing, [], `这些 poll 没传进度回调：\n${missing.join("\n")}`);
 });
+
+test("batch --skip-existing：第二次跑跳过已处理的输入，不再建任务", async (t) => {
+  // 中断后重跑会重复扣额度，这是唯一没解决的一条。清单按「工具+真实路径+大小+mtime」记账。
+  const { photo, outDir } = tmpWorkspace(t);
+  const api = fakeService();
+  setFetch(api.impl);
+
+  const first = await withEnv(() => runCLI(["batch", "cutout", photo, "-o", outDir]));
+  assert.equal(first.code, 0, first.out);
+  const createsAfterFirst = api.calls.filter((c) => c.method === "POST" && c.path.includes("segmentation")).length;
+  assert.equal(createsAfterFirst, 1, "第一次应当建一个任务");
+  const { manifestPath } = await import("../src/manifest.js");
+  assert.ok(fs.existsSync(manifestPath(outDir)), "应当写下处理清单（放配置目录，不污染输出目录）");
+  assert.equal(
+    fs.readdirSync(outDir).filter((f) => f.includes("manifest")).length,
+    0,
+    "输出目录里不能出现清单文件",
+  );
+
+  const second = await withEnv(() => runCLI(["batch", "cutout", photo, "-o", outDir, "--skip-existing", "--json"]));
+  assert.equal(second.code, 0, `全部跳过应当成功：${second.out}`);
+  const payload = JSON.parse(second.out);
+  assert.equal(payload.skippedExisting, 1, "应当报告跳过 1 张");
+  const createsAfterSecond = api.calls.filter((c) => c.method === "POST" && c.path.includes("segmentation")).length;
+  assert.equal(createsAfterSecond, createsAfterFirst, "跳过时不能再建任务（会重复扣额度）");
+
+  // 文件内容变了就不能再跳过：那是新输入
+  fs.writeFileSync(photo, Buffer.concat([PNG, Buffer.from([7, 7])]));
+  const third = await withEnv(() => runCLI(["batch", "cutout", photo, "-o", outDir, "--skip-existing"]));
+  assert.equal(third.code, 0, third.out);
+  const createsAfterThird = api.calls.filter((c) => c.method === "POST" && c.path.includes("segmentation")).length;
+  assert.equal(createsAfterThird, createsAfterFirst + 1, "内容变了要重新处理");
+});

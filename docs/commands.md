@@ -28,6 +28,7 @@ pwish expand ./photo.jpg --to 16:9    # 图像扩展：自动算四边外扩量
 pwish translate ./poster.jpg --to ENG # 图片翻译：保留版式替换文字
 pwish batch cutout ./photos -o out/cut   # 批量抠图（目录里所有图片；TTY 下显示 N/M 进度与预计剩余时间）
 pwish batch gen ./photos --prompt "白底商品图"   # 批量生图
+pwish batch cutout ./photos --skip-existing      # 中断后重跑：跳过已成功的图，不重复扣额度
 
 # 先看会花多少，确认后再跑（不上传、不建任务）
 pwish suite -i ./p.jpg --selling "保温杯" --dry-run

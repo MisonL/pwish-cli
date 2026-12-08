@@ -16,6 +16,7 @@ const VALUE_FLAGS = new Set([
 const BOOLEAN_FLAGS = new Set([
   "json", "no-download", "help", "h", "no-plan", "all",
   "no-open", "version", "v", "skill", "install", "print", "showpath", "force", "quiet", "dry-run",
+  "skip-existing",
 ]);
 
 /** 短名 → 长名归一化：让 `-m` 与 `--model` 落到同一个 flag 上。 */

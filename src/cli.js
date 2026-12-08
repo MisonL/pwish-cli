@@ -21,6 +21,14 @@ import {
   clearProgress,
   createProgressReporter,
 } from "./output.js";
+import {
+  loadManifest,
+  saveManifest,
+  recordDone,
+  splitByManifest,
+  manifestPath,
+  inputFingerprint,
+} from "./manifest.js";
 import { timestamp, safeName } from "./filename.js";
 import { PLANNED, plannedNotice } from "./planned.js";
 import { isFreeTool } from "./quota.js";
@@ -1062,7 +1070,7 @@ async function cmdBatch(args) {
   }
   const parts = args._.slice(2);
   if (!parts.length) throw new UserError("用法：pwish batch cutout ./photos -o out/cut", "NO_INPUT");
-  const inputs = precheckImages(collectInputs(parts));
+  let inputs = precheckImages(collectInputs(parts));
   if (!inputs.length) {
     // 说清楚「查了哪儿、认哪些扩展名」，否则用户不知道是路径错还是格式不支持
     const where = parts.map((p) => path.resolve(p)).join(", ");
@@ -1072,6 +1080,47 @@ async function cmdBatch(args) {
         `支持的扩展名：${IMAGE_EXTS.join(" / ")}（目录会递归一层）`,
       "NO_INPUT",
     );
+  }
+
+  // --skip-existing：按清单跳过已经成功处理过的输入，避免中断后重跑重复扣额度。
+  // 必须在额度预检之前过滤，否则「跳过 8 张、只剩 2 张」会被当成 10 张去检查额度。
+  // 清单总是读、成功后总是记账：只在带 --skip-existing 时才「跳过」。
+  // 反过来（只有带 flag 才记账）会让功能在最需要的场景失效——用户没加 flag 就跑、
+  // 中途中断，重跑时清单是空的，什么都跳过不了。
+  const manifestDir = args.flags.out || args.flags.o || loadConfig().outDir;
+  const manifest = loadManifest(manifestDir);
+  let recorded = 0;
+  let alreadyDone = [];
+  const batchKeys = new Map();
+  for (const f of inputs) {
+    try {
+      batchKeys.set(f, inputFingerprint(f, name));
+    } catch {
+      /* stat 失败的文件后面会被正常校验拦下 */
+    }
+  }
+  if (args.flags["skip-existing"]) {
+    const split = splitByManifest(inputs, name, manifest);
+    alreadyDone = split.already;
+    inputs = split.pending.map((x) => x.file);
+    if (!inputs.length) {
+      const msg = `${alreadyDone.length} 张都已处理过（清单：${manifestPath(manifestDir)}），本次不提交任何任务`;
+      if (args.flags.json) {
+        return json({
+          tool: name,
+          total: alreadyDone.length,
+          ok: 0,
+          partial: 0,
+          failed: 0,
+          skippedExisting: alreadyDone.length,
+          results: [],
+          message: msg,
+        }), 0;
+      }
+      say(`${green}✓${reset} ${msg}`);
+      return 0;
+    }
+    log(`${dim}清单里已有 ${alreadyDone.length} 张，本次只处理 ${inputs.length} 张${reset}`);
   }
 
   // 参数校验先于联网：非法 --concurrency 不该等到额度检查之后才报
@@ -1133,6 +1182,14 @@ async function cmdBatch(args) {
         // 生成成功但一张都没落盘不算成功；部分落盘标 partial，别在汇总里算成整条完成
         const okFlag = downloadsFailed.length === 0 || out.saved.length > 0;
         const partial = okFlag && downloadsFailed.length > 0;
+        // 成功且完整才记账：失败/部分成功的输入要能在重跑时被重新处理
+        if (okFlag && !partial) {
+          const key = batchKeys.get(file);
+          if (key) {
+            recordDone(manifest, key, { tool: name, file });
+            recorded += 1;
+          }
+        }
         results[index] = {
           file,
           ok: okFlag,
@@ -1172,6 +1229,16 @@ async function cmdBatch(args) {
   const done = results.filter(Boolean);
   const { ok, partial, failed, skipped } = summarizeBatch(done, inputs.length);
   const downloadsFailed = done.flatMap((r) => r.downloadsFailed || []);
+  // 清单在整批结束后落盘（中途 Ctrl-C 不会执行到这里——所以「已成功但没记账」的那几张
+  // 下次仍会重跑，这是保守方向：宁可多花一次，也不要漏掉一张图）
+  // 只在真有新记录时落盘：失败的批次不该凭空创建一个空清单
+  if (recorded > 0) {
+    try {
+      saveManifest(manifestDir, manifest);
+    } catch (err) {
+      log(`${yellow}! 处理清单写入失败（不影响本次结果）：${err.message}${reset}`);
+    }
+  }
 
   if (args.flags.json) {
     json({
@@ -1181,6 +1248,7 @@ async function cmdBatch(args) {
       partial,
       failed,
       skipped,
+      skippedExisting: alreadyDone.length,
       downloadsFailed,
       results: done,
       quota: await quotaDelta(client, { kind: "tool", key: name, before: quota }),
@@ -1196,7 +1264,8 @@ async function cmdBatch(args) {
     `完成 ${ok === inputs.length ? green : yellow}${ok}/${inputs.length}${reset}` +
       `${partial ? `  ${yellow}部分 ${partial}${reset}` : ""}` +
       `${failed ? `  ${yellow}失败 ${failed}${reset}` : ""}` +
-      `${skipped ? `  ${yellow}跳过 ${skipped}${reset}` : ""}${took}`,
+      `${skipped ? `  ${yellow}跳过 ${skipped}${reset}` : ""}` +
+      `${alreadyDone.length ? `  ${dim}已完成 ${alreadyDone.length}${reset}` : ""}${took}`,
   );
   for (const r of done.filter((x) => !x.ok || x.partial)) say(`  ${dim}${r.file}${reset}`);
   if (ok) await quotaAfterRun(client, { kind: "tool", key: name, label: tool.label, before: quota });
@@ -1356,16 +1425,68 @@ async function cmdGenBatch(args) {
   const promptFileLines = promptFilePath
     ? fs.readFileSync(promptFilePath, "utf8").split("\n").map((x) => x.trim()).filter(Boolean)
     : null;
-  const prompts = resolveBatchPrompts(inputs.length, {
+  const allPrompts = resolveBatchPrompts(inputs.length, {
     single: args.flags.prompt || args.flags.p,
     promptFileLines,
   });
 
+  // --skip-existing：过滤时 inputs 与 prompts 必须同步剪，否则 --prompt-file 的行会错位
+  let workInputs = inputs;
+  let prompts = allPrompts;
+  // 同 batch：总是读、成功后总是记账，只有带 --skip-existing 才真的跳过
+  const genManifest = loadManifest(outDir);
+  let genRecorded = 0;
+  let genAlready = [];
+  const genKeys = new Map();
+  for (const f of inputs) {
+    try {
+      genKeys.set(f, inputFingerprint(f, `gen:${model.key}`));
+    } catch {
+      /* stat 失败的文件后面会被正常校验拦下 */
+    }
+  }
+  if (args.flags["skip-existing"]) {
+    const split = splitByManifest(inputs, `gen:${model.key}`, genManifest);
+    genAlready = split.already;
+    const keep = [];
+    const keepPrompts = [];
+    for (let i = 0; i < inputs.length; i += 1) {
+      const item = split.pending.find((x) => x.file === inputs[i]);
+      if (!item) {
+        // 索引剪枝用 find 是 O(n^2)，但输入上限是几十张，可读性优先
+        continue;
+      }
+      keep.push(inputs[i]);
+      keepPrompts.push(allPrompts[i]);
+      if (item.key) genKeys.set(inputs[i], item.key);
+    }
+    workInputs = keep;
+    prompts = keepPrompts;
+    if (!workInputs.length) {
+      const msg = `${genAlready.length} 张都已处理过（清单：${manifestPath(outDir)}），本次不提交任何任务`;
+      if (args.flags.json) {
+        return json({
+          tool: "gen",
+          total: genAlready.length,
+          ok: 0,
+          partial: 0,
+          failed: 0,
+          skippedExisting: genAlready.length,
+          results: [],
+          message: msg,
+        }), 0;
+      }
+      say(`${green}✓${reset} ${msg}`);
+      return 0;
+    }
+    log(`${dim}清单里已有 ${genAlready.length} 张，本次只处理 ${workInputs.length} 张${reset}`);
+  }
+
   const client = clientFromConfig(args.flags);
   if (args.flags["dry-run"]) {
     return showPlan({
-      action: `批量生图，${inputs.length} 张 × ${count} 次（模型 ${model.key}）`,
-      steps: inputs.length * count,
+      action: `批量生图，${workInputs.length} 张 × ${count} 次（模型 ${model.key}）`,
+      steps: workInputs.length * count,
       quota: await readQuota(client),
       kind: "model",
       key: model.key,
@@ -1374,9 +1495,9 @@ async function cmdGenBatch(args) {
   }
   const quota = await checkQuota(client, { kind: "model", key: model.key, label: `模型 ${model.key}：`, force: Boolean(args.flags.force) });
   const remain = quota ? modelRemain(quota, model.key) : undefined;
-  if (remain !== undefined && inputs.length * count > remain && !args.flags.force) {
+  if (remain !== undefined && workInputs.length * count > remain && !args.flags.force) {
     throw new UserError(
-      `需要 ${inputs.length * count} 次额度，但 ${model.key} 只剩 ${remain} 次。` +
+      `需要 ${workInputs.length * count} 次额度，但 ${model.key} 只剩 ${remain} 次。` +
         `\n可以先跑前 ${Math.floor(remain / count)} 张，或加 --force 继续`,
       "QUOTA_EXCEEDED",
     );
@@ -1391,10 +1512,10 @@ async function cmdGenBatch(args) {
   let cursor = 0;
   let stopped = false;
   const worker = async () => {
-    while (!stopped && cursor < inputs.length) {
+    while (!stopped && cursor < workInputs.length) {
       const index = cursor++;
-      const image = inputs[index];
-      const label = `[${index + 1}/${inputs.length}] ${path.basename(image)}`;
+      const image = workInputs[index];
+      const label = `[${index + 1}/${workInputs.length}] ${path.basename(image)}`;
       try {
         log(`${dim}${label} 生成中…${reset}`);
         const out = await runGenOnce(client, {
@@ -1419,6 +1540,14 @@ async function cmdGenBatch(args) {
         // 否则批量汇总「完成 N/M」会把有缺失的那张算成好的
         const partial =
           produced && (out.errors?.length > 0 || downloadsFailed.length > 0 || (out.createFailed || 0) > 0);
+        // 只记「成功且完整」的输入：失败/部分成功故意不记，重跑时它们要重新处理
+        if (produced && !partial) {
+          const key = genKeys.get(image);
+          if (key) {
+            recordDone(genManifest, key, { tool: `gen:${model.key}`, file: image });
+            genRecorded += 1;
+          }
+        }
         results[index] = {
           file: image,
           ok: produced,
@@ -1456,21 +1585,29 @@ async function cmdGenBatch(args) {
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(concurrency, inputs.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(concurrency, workInputs.length) }, worker));
 
   const done = results.filter(Boolean);
-  const { ok, partial, failed, skipped } = summarizeBatch(done, inputs.length);
+  const { ok, partial, failed, skipped } = summarizeBatch(done, workInputs.length);
   const downloadsFailed = done.flatMap((r) => r.downloadsFailed || []);
+  if (genRecorded > 0) {
+    try {
+      saveManifest(outDir, genManifest);
+    } catch (err) {
+      log(`${yellow}! 处理清单写入失败（不影响本次结果）：${err.message}${reset}`);
+    }
+  }
   if (args.flags.json) {
     json({
       tool: "gen",
       conversationId,
       model: model.key,
-      total: inputs.length,
+      total: workInputs.length,
       ok,
       partial,
       failed,
       skipped,
+      skippedExisting: genAlready.length,
       downloadsFailed,
       results: done,
       quota: await quotaDelta(client, { kind: "model", key: model.key, before: quota }),
@@ -1479,9 +1616,10 @@ async function cmdGenBatch(args) {
     return partial || downloadsFailed.length ? 7 : 0;
   }
   say(
-    `\n${ok === inputs.length ? green : yellow}完成 ${ok}/${inputs.length}${reset}` +
+    `\n${ok === workInputs.length ? green : yellow}完成 ${ok}/${workInputs.length}${reset}` +
       `${partial ? `  ${yellow}部分 ${partial}${reset}` : ""}` +
       `${failed ? `  ${yellow}失败 ${failed}${reset}` : ""}${skipped ? `  ${yellow}跳过 ${skipped}${reset}` : ""}` +
+      `${genAlready.length ? `  ${dim}已完成 ${genAlready.length}${reset}` : ""}` +
       `  会话: ${conversationId}`,
   );
   for (const r of done.filter((x) => !x.ok || x.partial)) say(`  ${dim}${r.file}${reset}`);

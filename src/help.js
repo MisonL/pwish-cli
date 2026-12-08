@@ -131,9 +131,10 @@ export const COMMAND_CATALOG = {
     group: "generate",
     summary: "对一个目录批量跑同一个工具",
     needsLogin: true,
-    usage: "pwish batch <工具|gen> <目录|文件...> [--concurrency 1-4] [--prompt-file p.txt]",
+    usage: "pwish batch <工具|gen> <目录|文件...> [--concurrency 1-4] [--skip-existing]",
     flags: [
       "--concurrency 并发（默认 1，最多 4）",
+      "--skip-existing 跳过输出目录清单里已成功处理过的输入（中断后重跑不重复扣额度）",
       "--prompt-file 批量生图时按行对应提示词",
       "--prompt 批量生图时所有图共用一句提示词",
       "-m 模型 --size --ratio --mode --format -o（batch gen）",
@@ -382,6 +383,7 @@ ${cyan}批量处理（对目录里的图片跑同一个工具）
   pwish batch translate ./photos --from CHS --to ENG
   pwish batch gen ./photos --prompt "白底商品图"   批量生图（一张参考图配一条提示词）
   可选：--concurrency 2 并发（默认 1，最多 4） --prompt-file prompts.txt 按行对应
+  中断后重跑加 --skip-existing：按输出目录的清单跳过已成功的输入，不会重复扣额度
 
 ${cyan}查询与下载
   pwish task <task_id> [...]    查询任务状态

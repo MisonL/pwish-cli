@@ -227,3 +227,32 @@ test("batch gen -n 2 时一张成一张败：partial 计入退出码 7，不算 
   assert.equal(payload.failed, 0);
   assert.equal(payload.ok + payload.partial + payload.failed + payload.skipped, payload.total, "总数应闭合");
 });
+
+test("batch gen --skip-existing：跳过已处理的图，且提示词不会错位", async (t) => {
+  // 这个功能最容易出错的地方是「过滤输入时把提示词数组也剪错位」：
+  // 跳过第 1 张后，第 2 张不该拿到第 1 张的提示词。
+  const { photos, outDir, dir } = workspace(t, ["a.png", "b.png"]);
+  const promptFile = path.join(dir, "prompts.txt");
+  fs.writeFileSync(promptFile, "给 a 的提示词\n给 b 的提示词\n");
+  const api = fakeService();
+  setFetch(api.impl);
+
+  const args = ["batch", "gen", photos, "--prompt-file", promptFile, "-o", outDir, "--json"];
+  const first = await withEnv(() => runCLI(args));
+  assert.equal(first.code, 0, first.out);
+  const before = api.calls.filter((c) => c.method === "POST" && c.path.endsWith("/tasks/login/image-messages")).length;
+  assert.equal(before, 2);
+
+  // 让 a.png 变成「已处理」，只有 b.png 需要重跑
+  fs.writeFileSync(path.join(photos, "b.png"), Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.from([9, 9])]));
+
+  const second = await withEnv(() => runCLI([...args, "--skip-existing"]));
+  assert.equal(second.code, 0, second.out);
+  const payload = JSON.parse(second.out);
+  assert.equal(payload.skippedExisting, 1, "a.png 应当被跳过");
+  assert.equal(payload.total, 1, "本次只处理 1 张");
+
+  const creates = api.calls.filter((c) => c.method === "POST" && c.path.endsWith("/tasks/login/image-messages"));
+  assert.equal(creates.length, before + 1, "只应多建一个任务");
+  assert.equal(creates.at(-1).body.prompt, "给 b 的提示词", "提示词必须跟着对应的图走，不能错位");
+});

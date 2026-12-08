@@ -6,6 +6,10 @@ import path from "node:path";
 const HOME = os.homedir();
 const CONFIG_DIR = process.env.PWISH_CONFIG_DIR || path.join(HOME, ".config", "pwish");
 export const CONFIG_PATH = path.join(CONFIG_DIR, "config.json");
+/** 配置目录：批量处理清单放这里，不往用户的输出目录里塞文件。 */
+export function configDir() {
+  return CONFIG_DIR;
+}
 
 const DEFAULTS = {
   apiBase: "https://aw.aoscdn.com/app/picwish",
