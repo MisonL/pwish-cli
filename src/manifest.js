@@ -15,6 +15,10 @@ import { configDir } from "./config.js";
  */
 
 const MAX_ENTRIES = 5000;
+/** 清单文件本身的清理：超过这个天数没碰过的输出目录，清单作废（省磁盘）。 */
+const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+/** 清单文件数量上限：按输出目录分文件，用得多就会堆。 */
+const MAX_FILES = 200;
 
 /**
  * 清单放配置目录，不放进输出目录。
@@ -22,9 +26,14 @@ const MAX_ENTRIES = 5000;
  * 输出目录是用户要拿走的成品：往里塞一个隐藏文件，`readdirSync` 数文件数的脚本会
  * 突然多一个，打包/上传也会带上它。按输出目录做哈希分文件，互不干扰。
  */
+/** 清单目录：配置文件旁边，按输出目录分文件。 */
+export function manifestsDir() {
+  return path.join(configDir(), "manifests");
+}
+
 export function manifestPath(outDir) {
   const key = createHash("sha256").update(path.resolve(outDir)).digest("hex").slice(0, 16);
-  return path.join(configDir(), "manifests", `${key}.json`);
+  return path.join(manifestsDir(), `${key}.json`);
 }
 
 /** 输入的指纹。改了内容（大小或 mtime 变）就算新输入，会重新处理。 */
@@ -46,7 +55,7 @@ export function loadManifest(outDir) {
 }
 
 /** 原子写：先写同目录临时文件再 rename，中途崩溃不会留下半截 JSON。 */
-export function saveManifest(outDir, data) {
+export function saveManifest(outDir, data, { now = Date.now() } = {}) {
   const file = manifestPath(outDir);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
@@ -56,6 +65,55 @@ export function saveManifest(outDir, data) {
   } finally {
     fs.rmSync(tmp, { force: true });
   }
+  pruneManifests({ now });
+}
+
+/**
+ * 清理老的清单文件。
+ *
+ * 单个清单有 5000 条上限，但**文件数**没有：按输出目录分文件，换一个 `-o` 就多一个。
+ * 长期使用（脚本每天换目录）会一直堆下去。这里按「30 天没碰」和「最多 200 个」两条
+ * 兜底，都从旧的开始删。
+ *
+ * 代价说清楚：清单被删掉之后，那个输出目录的 `--skip-existing` 会从零开始——
+ * 即重跑时已处理过的图会重新提交、重新扣额度。所以只删「很久没动」的，
+ * 正在用的目录刚写过，mtime 是新的，不会被删。
+ */
+export function pruneManifests({ now = Date.now(), dir = manifestsDir() } = {}) {
+  let names;
+  try {
+    names = fs.readdirSync(dir).filter((n) => n.endsWith(".json"));
+  } catch {
+    return { removed: 0 };
+  }
+  const files = [];
+  for (const name of names) {
+    const full = path.join(dir, name);
+    try {
+      files.push({ full, mtime: fs.statSync(full).mtimeMs });
+    } catch {
+      /* 刚被别人删掉 */
+    }
+  }
+  let removed = 0;
+  const drop = (f) => {
+    try {
+      fs.rmSync(f.full, { force: true });
+      removed += 1;
+    } catch {
+      /* 删不掉就算了，下次再说 */
+    }
+  };
+  const keep = [];
+  for (const f of files) {
+    if (now - f.mtime > MAX_AGE_MS) drop(f);
+    else keep.push(f);
+  }
+  if (keep.length > MAX_FILES) {
+    keep.sort((a, b) => a.mtime - b.mtime);
+    for (const f of keep.slice(0, keep.length - MAX_FILES)) drop(f);
+  }
+  return { removed };
 }
 
 export function recordDone(manifest, key, info) {

@@ -540,6 +540,10 @@ export async function downloadImage(url, outDir, basename, fallbackExt = ".png",
   // 边下边写盘：整包进内存时，--concurrency 4 的批量峰值能到 4x50MB。
   // 只保留开头 64 字节做魔数校验（足够覆盖 png/jpg/webp/gif/bmp）。
   const dir = path.dirname(file);
+  // 硬杀（SIGKILL、断电、容器被回收）时 finally 跑不到，会留下 .pwish-*.part。
+  // 每张图几个 MB，攒久了就是垃圾。顺手清掉「一小时前的」——留出时间窗，
+  // 免得把别的进程正在写的那份删了。
+  sweepStaleParts(dir);
   const tmp = path.join(dir, `.pwish-${process.pid}-${randomBytes(6).toString("hex")}.part`);
   try {
     const { head, total } = await streamBodyToTemp(res, tmp, MAX_DOWNLOAD_BYTES, safeUrl);
@@ -572,6 +576,38 @@ export function writeAllSync(fd, buf, write = fs.writeSync) {
     written += write(fd, buf, written, buf.length - written);
   }
   return written;
+}
+
+const PART_RE = /^\.pwish-\d+-[0-9a-f]+\.part$/;
+const PART_STALE_MS = 60 * 60 * 1000;
+
+/**
+ * 清掉目录里残留的下载临时文件。
+ *
+ * 只认自己的命名（`.pwish-<pid>-<hex>.part`），且只删一小时以前的：
+ * 同一台机器上并发的另一个 pwish 进程可能正在写它，时间窗用来避开。
+ * 任何失败都吞掉——清理是顺手做的事，不该让下载失败。
+ */
+export function sweepStaleParts(dir, { now = Date.now() } = {}) {
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const name of names) {
+    if (!PART_RE.test(name)) continue;
+    const full = path.join(dir, name);
+    try {
+      if (now - fs.statSync(full).mtimeMs < PART_STALE_MS) continue;
+      fs.rmSync(full, { force: true });
+      removed += 1;
+    } catch {
+      /* 别人删了/没权限：忽略 */
+    }
+  }
+  return removed;
 }
 
 /** 把响应体写到临时文件，返回总字节数和开头一段（供魔数校验）。 */

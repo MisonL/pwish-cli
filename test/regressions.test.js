@@ -1036,3 +1036,35 @@ test("writeAllSync：短写要循环补齐，不能静默丢字节", async (t) =
   assert.equal(fsMod.readFileSync(file).toString("hex"), data.toString("hex"), "落盘内容必须完整");
   fsMod.rmSync(dir, { recursive: true, force: true });
 });
+
+test("下载前清掉残留的 .part：只删自己的一小时前文件", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { sweepStaleParts } = await import("../src/tasks.js");
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-parts-"));
+  const hour = 60 * 60 * 1000;
+  const now = Date.now();
+  const mk = (name, age) => {
+    const f = path.join(dir, name);
+    fs.writeFileSync(f, "x");
+    fs.utimesSync(f, new Date(now - age), new Date(now - age));
+    return f;
+  };
+  // 硬杀留下的旧半截：删
+  const stale = mk(".pwish-111-abcdef.part", 2 * hour);
+  // 另一个进程正在写：留
+  const live = mk(".pwish-222-abcdef.part", 60_000);
+  // 用户自己的文件，长得像但不是我们的命名规则：绝不碰
+  const user = mk("my-picture.part", 30 * 24 * hour);
+  const userPng = mk("photo.png", 30 * 24 * hour);
+
+  const removed = sweepStaleParts(dir, { now });
+  assert.equal(removed, 1);
+  assert.ok(!fs.existsSync(stale), "一小时前的残留应删除");
+  assert.ok(fs.existsSync(live), "正在写的不能删");
+  assert.ok(fs.existsSync(user), "命名不匹配的不能删");
+  assert.ok(fs.existsSync(userPng), "普通文件不能删");
+  fs.rmSync(dir, { recursive: true, force: true });
+});

@@ -60,3 +60,42 @@ test("清单条目有上限，超出按时间砍最旧的", (t) => {
   assert.ok(m.done.newest, "刚写的不能被砍掉");
   assert.equal(m.done.k0, undefined, "最旧的应当被淘汰");
 });
+
+test("清单文件会按天数和数量清理：老的不留，正用的不碰", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const { manifestsDir, saveManifest, pruneManifests } = await import("../src/manifest.js");
+
+  fs.rmSync(manifestsDir(), { recursive: true, force: true });
+  fs.mkdirSync(manifestsDir(), { recursive: true });
+  const dir = manifestsDir();
+  const now = Date.now();
+  const DAY = 24 * 60 * 60 * 1000;
+
+  // 40 天前的一个：超过 30 天，应当删掉
+  const old = path.join(dir, "old.json");
+  fs.writeFileSync(old, "{}");
+  fs.utimesSync(old, new Date(now - 40 * DAY), new Date(now - 40 * DAY));
+
+  // 250 个最近的：超过 200 上限，应当按 mtime 从旧往新删，只留 200
+  for (let i = 0; i < 250; i += 1) {
+    const f = path.join(dir, `fresh-${String(i).padStart(3, "0")}.json`);
+    fs.writeFileSync(f, "{}");
+    const t = new Date(now - i * 60_000); // i 越大越旧
+    fs.utimesSync(f, t, t);
+  }
+
+  const { removed } = pruneManifests({ now });
+  const left = fs.readdirSync(dir);
+  assert.ok(!left.includes("old.json"), "超过 30 天的清单要删掉");
+  assert.equal(left.length, 200, `应保留 200 个，实际 ${left.length}`);
+  assert.equal(removed, 51, "40 天前 1 个 + 超上限 50 个");
+  assert.ok(left.includes("fresh-000.json"), "最新的必须留着");
+  assert.ok(!left.includes("fresh-249.json"), "最旧的应被删掉");
+
+  // 正在用的目录刚写过，mtime 是新的，不能被误删
+  saveManifest(path.join("/tmp", "pw-prune-active"), { version: 1, done: { k: { at: new Date().toISOString() } } }, { now });
+  const after = fs.readdirSync(dir);
+  assert.ok(after.length <= 200, "写一次不该让数量涨过上限");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
