@@ -214,6 +214,7 @@ const EXIT_CODES = {
   4: "功能预留未实现",
   7: "部分成功（gen 部分张失败 / 下载失败 / suite、detail 有场景没出图 / history 翻页中断；batch 有项失败是 1）",
   130: "被 Ctrl-C 中断（已建任务 id 在 stderr；--json 下 stdout 给 INTERRUPTED 信封）",
+  143: "被 SIGTERM 终止（容器/CI/timeout 常用；处理方式同 130，退出码按惯例分开）",
 };
 
 

@@ -1,10 +1,25 @@
 #!/usr/bin/env node
-import { main } from "../src/cli.js";
-import { UserError } from "../src/config.js";
-import { ApiError } from "../src/api.js";
-import { runUpgradeCheck } from "../src/upgrade.js";
-import { dim, red, yellow, reset, isJsonMode, isQuiet } from "../src/output.js";
-import { liveTaskIds } from "../src/tasks.js";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+
+// --version 的快路径：只读 package.json，不加载 src/cli.js 那张模块图（实测 147ms）。
+// 只有「单独一个 --version/-v」走这里；和别的参数混用时仍交给 main，语义不变。
+{
+  const argv = process.argv.slice(2);
+  if (argv.length === 1 && (argv[0] === "--version" || argv[0] === "-v")) {
+    process.stdout.write(`pwish ${require("../package.json").version}\n`);
+    process.exit(0);
+  }
+}
+
+// EPIPE 要在任何输出之前挂上：`pwish models | head -1` 会先触发
+const { main } = await import("../src/cli.js");
+const { UserError } = await import("../src/config.js");
+const { ApiError } = await import("../src/api.js");
+const { runUpgradeCheck } = await import("../src/upgrade.js");
+const { dim, red, yellow, reset, isJsonMode, isQuiet } = await import("../src/output.js");
+const { liveTaskIds } = await import("../src/tasks.js");
 
 /** --json 时错误也要机器可读：stdout 输出 {error:{code,message}}，人看的版本仍走 stderr。 */
 function jsonError(err) {
@@ -34,8 +49,15 @@ process.stdout.on("error", (e) => {
   throw e;
 });
 
-process.on("SIGINT", () => {
-  if (interrupted) process.exit(130); // 第二次连按就硬退
+/**
+ * 中断/终止：把已建单的任务 id 打出来再退出。
+ *
+ * SIGTERM 也要接：容器、CI、`timeout` 命令、进程管理器发的都是 TERM，不是 INT。
+ * 不接的话进程直接被内核杀掉，用户手上什么都没有，只能重跑（二次扣费）。
+ * 退出码按惯例分开：INT = 130、TERM = 143（128 + 信号号）。
+ */
+function onSignal(exitCode) {
+  if (interrupted) process.exit(exitCode); // 第二次连按就硬退
   interrupted = true;
   const ids = liveTaskIds();
   // --json 下 stdout 必须是它能解析的东西：只退出不输出，脚本会拿到空字符串
@@ -56,8 +78,11 @@ process.on("SIGINT", () => {
   } else {
     process.stderr.write("  没有已创建的任务。\n");
   }
-  process.exit(130);
-});
+  process.exit(exitCode);
+}
+
+process.on("SIGINT", () => onSignal(130));
+process.on("SIGTERM", () => onSignal(143));
 
 /**
  * PWISH_DEBUG 会把接口响应体整个打到终端。响应体里可能出现 credential、

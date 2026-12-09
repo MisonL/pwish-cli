@@ -59,8 +59,9 @@ test("载荷里的版本号与 package.json 一致", () => {
 test("退出码表覆盖文档里承诺的每一个码", () => {
   // 必须给比较器：默认 sort() 按字符串排，130 会排到 2 前面
   const codes = Object.keys(helpPayload().exitCodes).map(Number).sort((a, b) => a - b);
-  // 130 = Ctrl-C 中断。下面的新用例做了双向比对，这里保留是为了让「码集合变了」立刻可见
-  assert.deepEqual(codes, [0, 1, 2, 3, 4, 7, 130]);
+  // 130 = Ctrl-C 中断，143 = SIGTERM。下面的新用例做了双向比对，
+  // 这里保留是为了让「码集合变了」立刻可见
+  assert.deepEqual(codes, [0, 1, 2, 3, 4, 7, 130, 143]);
 
   // README 的退出码表也是同一套，别一处改了一处忘
   const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
