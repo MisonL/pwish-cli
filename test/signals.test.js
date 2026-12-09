@@ -48,7 +48,15 @@ async function runAndSignal(bin, args, env, signal, firstRequest) {
 
 const TOKEN = "v2,10000001,482,0123456789abcdef0123456789abcdef";
 
-test("SIGTERM 也走中断处理：退出 143，并提示已建单任务", async (t) => {
+/**
+ * Windows 上 `child.kill("SIGTERM")` 走的是 TerminateProcess：进程被直接终止，
+ * JS 里的信号处理函数根本不会执行，退出码是 null 而不是 143。这不是代码缺陷，
+ * 是平台不可测——真实场景里 Windows 的 Ctrl-C 产生 SIGINT，处理逻辑照样生效。
+ * 所以这两个用例在 Windows 上跳过，并在 skip 原因里写清楚，别让它装成通过。
+ */
+const WIN_SKIP = process.platform === "win32" ? "Windows 的 child.kill 直接终止进程，信号处理函数不会执行" : false;
+
+test("SIGTERM 也走中断处理：退出 143，并提示已建单任务", { skip: WIN_SKIP }, async (t) => {
   // 容器、CI、timeout 命令发的都是 TERM。不接的话进程被内核直接杀掉，
   // 用户拿不到任何线索，只能重跑——那会二次扣费。
   const { base, firstRequest } = await hangingServer(t);
@@ -63,7 +71,7 @@ test("SIGTERM 也走中断处理：退出 143，并提示已建单任务", async
   assert.match(res.err, /已中断/, "应当有中断提示");
 });
 
-test("SIGINT 仍是 130，两种信号不混", async (t) => {
+test("SIGINT 仍是 130，两种信号不混", { skip: WIN_SKIP }, async (t) => {
   const { base, firstRequest } = await hangingServer(t);
   const res = await runAndSignal(
     BIN,

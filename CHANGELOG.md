@@ -20,6 +20,20 @@
   出现在授权 URL 里），不是 AppSecret；本项目既没有对应密钥也没有轮换权限。
   处置理由写在告警的 resolution comment 里，随时可重开
 
+## [0.34.19] - 2026-12-09
+
+修 CI：Windows 红，Ubuntu/macOS 全绿。
+
+### Fixed
+
+- `test/signals.test.js` 的信号用例在 Windows 上跳过。Windows 的 `child.kill()` 走
+  `TerminateProcess`，进程被直接终止、JS 里的信号处理函数根本不执行，退出码是 `null`
+  而不是 143/130。这不是代码缺陷，是**平台不可测**——真实场景里 Windows 的 Ctrl-C
+  产生 SIGINT，处理逻辑照样生效。跳过原因写在 `skip` 字段里，不装成通过
+
+0.34.18 的**功能代码没有问题**（信号处理、`--version` 快路径都在），坏的只是那两条只在
+Windows 上才会失败的测试断言。
+
 ## [0.34.18] - 2026-12-09
 
 第三轮：把剩下能优化的都做了。先量再改，没量到问题的地方不动。
