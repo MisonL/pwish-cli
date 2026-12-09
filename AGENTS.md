@@ -41,8 +41,11 @@ npm run verify   # = check + format:check + test + pack:size，与 CI 四步一�
 
 ## 发布
 
-流程只有一份：`VERSIONING.md` 的「发布流程」。这里只补三条它没写的：
+流程只有一份：`VERSIONING.md` 的「发布流程」。这里只补四条它没写的：
 
+- **npm 授权早就配好了**：本机 `~/.npmrc` 里有发布凭据，`npm publish` 直接可用
+  （0.34.15 到 0.34.19 都是这么发的）。这是既成事实，不是待办——别再把它列进"还剩什么没做"，
+  也别再建议用户去配 Trusted Publishing。真要用 Web 控制台时，本会话有浏览器工具可用。
 - **提交身份**用仓库配置（`git config user.email` 已是 GitHub noreply），别用 `-c user.name/-c user.email`
   临时覆盖成 `lead@local` 之类——历史上有 123 个提交是这个身份
 - **Windows CI 必须绿**：历史上有三次只有 Windows 红，Ubuntu 全绿掩盖了问题

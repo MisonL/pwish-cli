@@ -26,7 +26,11 @@
    （`npm version` 默认会自己打 tag，与发布脚本二选一，别两边都打）。
 4. **提交并推送**：`git add -A && git commit`，然后 `git push && git push --tags`。
 5. **发布**：`npm publish`（`prepublishOnly` 会自动再跑一遍 verify）。
-6. **从 registry 装一遍验证**：`npm i -g pwish-cli@X.Y.Z && pwish --version`。
+6. **等 registry 真有这个 tarball 再装**：`npm publish` 成功不代表立刻能装，CDN 同步要几分钟
+   （实测每次要轮询十几到二十次）。先探测
+   `curl -s -o /dev/null -w "%{http_code}" https://registry.npmjs.org/pwish-cli/-/pwish-cli-X.Y.Z.tgz`
+   拿到 200，再 `npm i -g pwish-cli@X.Y.Z && pwish --version`。没等就装会拿到 404，
+   误判成"发布失败"。
 7. **建 GitHub Release**：说明写这版有什么、修了什么、怎么升级，别只贴 commit 列表。
 8. **同步 skill 安装副本**：`cp -R skill/pwish/. ~/.agents/skills/pwish`。
 9. **确认 CI**：Ubuntu 20/22/24 + windows-latest 四个 job 全绿才算完。Windows 必看——
