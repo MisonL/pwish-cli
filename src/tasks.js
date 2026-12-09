@@ -579,6 +579,7 @@ export function writeAllSync(fd, buf, write = fs.writeSync) {
 }
 
 const PART_RE = /^\.pwish-\d+-[0-9a-f]+\.part$/;
+const sweptDirs = new Set();
 const PART_STALE_MS = 60 * 60 * 1000;
 
 /**
@@ -589,6 +590,10 @@ const PART_STALE_MS = 60 * 60 * 1000;
  * 任何失败都吞掉——清理是顺手做的事，不该让下载失败。
  */
 export function sweepStaleParts(dir, { now = Date.now() } = {}) {
+  // 每个进程每个目录只扫一次：目录里有几千张图时，readdir + stat 一次就是 33ms，
+  // 批量 500 张图等于白扫 17 秒（实测）。清理是收尾动作，扫一次足够。
+  if (sweptDirs.has(dir)) return 0;
+  sweptDirs.add(dir);
   let names;
   try {
     names = fs.readdirSync(dir);

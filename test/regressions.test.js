@@ -1062,6 +1062,11 @@ test("下载前清掉残留的 .part：只删自己的一小时前文件", async
 
   const removed = sweepStaleParts(dir, { now });
   assert.equal(removed, 1);
+  // 同一进程同一目录只扫一次：再扫一遍不会再删（目录几千个文件时每次 33ms，
+  // 批量 500 张图会白扫十几秒）。这里用「扫完之后又出现一个陈旧文件」来验证行为
+  const later = mk(".pwish-333-abcdef.part", 2 * hour);
+  assert.equal(sweepStaleParts(dir, { now }), 0, "同一目录不重复扫描");
+  assert.ok(fs.existsSync(later), "重复调用不再清理（按进程缓存）");
   assert.ok(!fs.existsSync(stale), "一小时前的残留应删除");
   assert.ok(fs.existsSync(live), "正在写的不能删");
   assert.ok(fs.existsSync(user), "命名不匹配的不能删");
