@@ -1007,3 +1007,32 @@ test("重试退避带抖动：落在 ±20% 区间内，且不是常数", async (
   assert.ok(new Set(samples).size > 1, "抖动必须产生不同值");
   assert.equal(jitter(0), 0, "0 不该变成负数或非零");
 });
+
+test("writeAllSync：短写要循环补齐，不能静默丢字节", async (t) => {
+  // 真实场景很难触发短写，用 mock 把 writeSync 改成每次只写 3 字节。
+  // 不循环的话文件会比预期短，图片直接坏掉，而且没有任何报错。
+  const fsMod = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { writeAllSync } = await import("../src/tasks.js");
+
+  const dir = fsMod.mkdtempSync(path.join(os.tmpdir(), "pw-wr-"));
+  const file = path.join(dir, "out.bin");
+  const data = Buffer.from(Array.from({ length: 20 }, (_, i) => i));
+  const fd = fsMod.openSync(file, "wx");
+  const realWrite = fsMod.writeSync;
+  let calls = 0;
+  const shortWrite = (handle, buf, offset = 0, length = buf.length - offset) => {
+    calls += 1;
+    return realWrite(handle, buf, offset, Math.min(3, length)); // 每次最多 3 字节
+  };
+  try {
+    const written = writeAllSync(fd, data, shortWrite);
+    assert.equal(written, data.length, "返回值应是完整长度");
+  } finally {
+    fsMod.closeSync(fd);
+  }
+  assert.ok(calls > 1, `应当发生多次写入，实际 ${calls} 次`);
+  assert.equal(fsMod.readFileSync(file).toString("hex"), data.toString("hex"), "落盘内容必须完整");
+  fsMod.rmSync(dir, { recursive: true, force: true });
+});

@@ -558,6 +558,22 @@ export async function downloadImage(url, outDir, basename, fallbackExt = ".png",
   }
 }
 
+/**
+ * 写满整个缓冲区。
+ *
+ * `fs.writeSync` 返回实际写入字节数，可能小于缓冲区长度（信号中断、磁盘边界等）。
+ * 直接调用并忽略返回值会**静默丢字节**：文件比预期短，但 total 按读到的字节算，
+ * 落盘大小对不上、图片还会坏。循环到写完为止。
+ */
+export function writeAllSync(fd, buf, write = fs.writeSync) {
+  let written = 0;
+  while (written < buf.length) {
+    // write 可注入：node:fs 的属性不可重定义，测试没法 mock，只能从这里下手
+    written += write(fd, buf, written, buf.length - written);
+  }
+  return written;
+}
+
 /** 把响应体写到临时文件，返回总字节数和开头一段（供魔数校验）。 */
 async function streamBodyToTemp(res, tmp, limit, urlForMsg) {
   const tooLarge = (size) => {
@@ -582,7 +598,7 @@ async function streamBodyToTemp(res, tmp, limit, urlForMsg) {
       // 没有可读流（部分运行时 / 假响应）：退回整包读，上限照样卡住
       const buf = Buffer.from(await res.arrayBuffer());
       if (buf.length > limit) throw tooLarge(buf.length);
-      fs.writeSync(fd, buf);
+      writeAllSync(fd, buf);
       return { head: buf.subarray(0, 64), total: buf.length };
     }
     for (;;) {
@@ -594,7 +610,7 @@ async function streamBodyToTemp(res, tmp, limit, urlForMsg) {
         throw tooLarge(total);
       }
       keepHead(value);
-      fs.writeSync(fd, value);
+      writeAllSync(fd, value);
     }
   } finally {
     fs.closeSync(fd);
