@@ -47,8 +47,14 @@ let interrupted = false;
 // `pwish models | head -1` 这类管道会在读端关闭后触发 EPIPE。
 // 没有监听器时按未捕获异常处理，会打出一段带安装路径的堆栈（不是崩溃原因，纯噪音）。
 process.stdout.on("error", (e) => {
-  if (e.code === "EPIPE") process.exit(0);
-  throw e;
+  // 这里不能 exit(0)：退出码还没算出来（命令可能正在失败），提前按成功退出会让
+  // `pwish history --json | head -1` 把 UNAUTHORIZED 报成 0——脚本拿到假绿。
+  // 只吞掉 EPIPE，退出码照旧由命令自己的结果决定。
+  if (e.code !== "EPIPE") throw e;
+});
+process.stderr.on("error", (e) => {
+  // 同理：`2>&1 | head` 会让 stderr 也撞 EPIPE，别把它变成一段带安装路径的堆栈
+  if (e.code !== "EPIPE") throw e;
 });
 
 /**

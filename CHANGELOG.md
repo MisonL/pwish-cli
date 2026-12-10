@@ -5,6 +5,20 @@
 
 更早的版本（0.1.0 – 0.23.2）在 [CHANGELOG-archive.md](./CHANGELOG-archive.md)，保留完整历史但不进 npm 包（当前版本记录已占包体积的一半以上）。
 
+## [0.34.25] - 2026-12-10
+
+### Fixed
+
+- **输出被管道截断时不再把失败报成成功**：`bin/pwish.js` 的 EPIPE 处理器原来直接
+  `process.exit(0)`，于是 `pwish history --json | head -1` 在未登录（或任何失败）时退出 **0**，
+  脚本会拿它当成功。现在只吞掉 EPIPE，退出码照旧由命令自己的结果决定。顺带给 stderr
+  也挂上同样的处理：`2>&1 | head` 不会再打出一段带安装路径的堆栈
+
+### 验证
+
+新增用例覆盖三条：未登录 + 读端关闭必须退出 3、`--version` 被截断仍退出 0、`whoami`
+被截断退出 3。把处理器改回 `exit(0)` 用例立刻变红。
+
 ## [Unreleased]
 
 ### Changed
