@@ -1073,3 +1073,17 @@ test("下载前清掉残留的 .part：只删自己的一小时前文件", async
   assert.ok(fs.existsSync(userPng), "普通文件不能删");
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("轮询间隔带抖动：并发任务不会同一毫秒一起打服务端", async () => {
+  const { pollDelay } = await import("../src/tasks.js");
+  // 批量并发 4 时，固定 3s 会让 4 个任务每 3 秒同时请求一次；抖动把它们摊开
+  const base = 3000;
+  const seen = new Set();
+  for (let i = 0; i < 40; i += 1) {
+    const d = pollDelay(base);
+    assert.ok(Number.isInteger(d), "间隔应是整数毫秒");
+    assert.ok(d >= base * 0.8 && d <= base * 1.2, `抖动应在 ±20% 内，实际 ${d}`);
+    seen.add(d);
+  }
+  assert.ok(seen.size > 5, `40 次取值应有明显差异，实际只有 ${seen.size} 种`);
+});

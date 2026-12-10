@@ -16,6 +16,16 @@ import { randomBytes } from "node:crypto";
  * 退避抖动：多个 worker 同时失败时，固定间隔会让它们同步重试、一起撞上去。
  * ±20% 就够打散，别引入依赖。
  */
+/**
+ * 轮询间隔：在基准值上做 ±20% 抖动。
+ *
+ * 批量并发 4 时，4 个任务如果都按固定 3 秒轮询，会在同一毫秒一起打服务端；
+ * 抖动把请求摊开，服务端看到的是错峰的查询，不是一波脉冲。
+ */
+export function pollDelay(ms) {
+  return jitter(ms);
+}
+
 export function jitter(ms) {
   const delta = ms * 0.2;
   return Math.max(0, Math.round(ms - delta + Math.random() * delta * 2));
@@ -41,7 +51,7 @@ export async function pollTask(
       if (fatal.includes(String(err?.code || "")) || Number(err?.status) === 401 || Number(err?.status) === 403) throw err;
       errorCount += 1;
       if (errorCount >= maxConsecutiveErrors) throw err;
-      await new Promise((r) => setTimeout(r, jitter(intervalMs)));
+      await new Promise((r) => setTimeout(r, pollDelay(intervalMs)));
       continue;
     }
     if (!data) {
@@ -69,7 +79,7 @@ export async function pollTask(
       // 上层拿到空 answers 后报「未返回图片」，其实再等一会儿就好
       if (isDoneState(state, data)) return data;
     }
-    await new Promise((r) => setTimeout(r, intervalMs));
+    await new Promise((r) => setTimeout(r, pollDelay(intervalMs)));
   }
   if (last && isDoneState(Number(last.state), last)) return last;
   const timeoutErr = new Error(
@@ -276,7 +286,7 @@ export async function waitForTasks(
         err.message = `${err.message}\n（已重试 ${errorCount} 次仍失败；任务可能在服务端完成，用 \`pwish task <task_id>\` 按 id 查询）`;
         throw err;
       }
-      await new Promise((r) => setTimeout(r, intervalMs));
+      await new Promise((r) => setTimeout(r, pollDelay(intervalMs)));
       continue;
     }
     if (map && Object.keys(map).length > 0) {
@@ -314,7 +324,7 @@ export async function waitForTasks(
       else if (isDoneState(state, item)) done.set(id, item);
     }
     if (done.size === taskIds.length) break;
-    await new Promise((r) => setTimeout(r, intervalMs));
+    await new Promise((r) => setTimeout(r, pollDelay(intervalMs)));
   }
   for (const id of taskIds) {
     if (!done.has(id)) done.set(id, { task_id: id, failed: true, timeout: true, error: "等待超时" });
