@@ -1060,6 +1060,14 @@ test("下载前清掉残留的 .part：只删自己的一小时前文件", async
   const user = mk("my-picture.part", 30 * 24 * hour);
   const userPng = mk("photo.png", 30 * 24 * hour);
 
+  // 目录不存在时不能记进「已扫过」：否则目录稍后建出来，本进程里就再也不清了
+  assert.equal(sweepStaleParts(path.join(dir, "not-yet"), { now }), 0);
+  fs.mkdirSync(path.join(dir, "not-yet"));
+  fs.writeFileSync(path.join(dir, "not-yet", ".pwish-444-abcdef.part"), "x");
+  const late = path.join(dir, "not-yet", ".pwish-444-abcdef.part");
+  fs.utimesSync(late, new Date(now - 2 * hour), new Date(now - 2 * hour));
+  assert.equal(sweepStaleParts(path.join(dir, "not-yet"), { now }), 1, "失败过的目录下次还要能清");
+
   const removed = sweepStaleParts(dir, { now });
   assert.equal(removed, 1);
   // 同一进程同一目录只扫一次：再扫一遍不会再删（目录几千个文件时每次 33ms，

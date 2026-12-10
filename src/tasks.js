@@ -603,13 +603,15 @@ export function sweepStaleParts(dir, { now = Date.now() } = {}) {
   // 每个进程每个目录只扫一次：目录里有几千张图时，readdir + stat 一次就是 33ms，
   // 批量 500 张图等于白扫 17 秒（实测）。清理是收尾动作，扫一次足够。
   if (sweptDirs.has(dir)) return 0;
-  sweptDirs.add(dir);
   let names;
   try {
     names = fs.readdirSync(dir);
   } catch {
+    // 目录还不存在（调用方稍后自己建）或没权限：**不要**记进 sweptDirs，
+    // 否则这次失败会让该目录在本次进程里永远不被清理
     return 0;
   }
+  sweptDirs.add(dir);
   let removed = 0;
   for (const name of names) {
     if (!PART_RE.test(name)) continue;
