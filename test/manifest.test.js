@@ -64,7 +64,7 @@ test("清单条目有上限，超出按时间砍最旧的", (t) => {
 test("清单文件会按天数和数量清理：老的不留，正用的不碰", async () => {
   const fs = await import("node:fs");
   const path = await import("node:path");
-  const { manifestsDir, saveManifest, pruneManifests } = await import("../src/manifest.js");
+  const { manifestsDir, manifestPath, saveManifest, pruneManifests } = await import("../src/manifest.js");
 
   fs.rmSync(manifestsDir(), { recursive: true, force: true });
   fs.mkdirSync(manifestsDir(), { recursive: true });
@@ -77,11 +77,11 @@ test("清单文件会按天数和数量清理：老的不留，正用的不碰",
   fs.writeFileSync(old, "{}");
   fs.utimesSync(old, new Date(now - 40 * DAY), new Date(now - 40 * DAY));
 
-  // 250 个最近的：超过 200 上限，应当按 mtime 从旧往新删，只留 200
+  // 250 个 10 天前的：超过 200 上限，且都老到可以动，应按 mtime 从旧往新删到 200
   for (let i = 0; i < 250; i += 1) {
     const f = path.join(dir, `fresh-${String(i).padStart(3, "0")}.json`);
     fs.writeFileSync(f, "{}");
-    const t = new Date(now - i * 60_000); // i 越大越旧
+    const t = new Date(now - (10 * DAY + i * 60_000)); // 10 天前起，i 越大越旧
     fs.utimesSync(f, t, t);
   }
 
@@ -89,13 +89,28 @@ test("清单文件会按天数和数量清理：老的不留，正用的不碰",
   const left = fs.readdirSync(dir);
   assert.ok(!left.includes("old.json"), "超过 30 天的清单要删掉");
   assert.equal(left.length, 200, `应保留 200 个，实际 ${left.length}`);
+
+  // 新语义：数量超上限时只删「7 天没写过」的。刚用过的清单不能被数量上限带走，
+  // 否则那类目录重跑时会重新提交、重新扣额度。
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  for (let i = 0; i < 250; i += 1) {
+    const f = path.join(dir, `recent-${String(i).padStart(3, "0")}.json`);
+    fs.writeFileSync(f, "{}");
+    const t = new Date(now - i * 60_000); // 全在 250 分钟内
+    fs.utimesSync(f, t, t);
+  }
+  const r2 = pruneManifests({ now });
+  assert.equal(r2.removed, 0, "新鲜清单一个都不能删");
+  assert.equal(fs.readdirSync(dir).length, 250, "超过 200 但都新鲜时要原样保留");
   assert.equal(removed, 51, "40 天前 1 个 + 超上限 50 个");
   assert.ok(left.includes("fresh-000.json"), "最新的必须留着");
   assert.ok(!left.includes("fresh-249.json"), "最旧的应被删掉");
 
-  // 正在用的目录刚写过，mtime 是新的，不能被误删
-  saveManifest(path.join("/tmp", "pw-prune-active"), { version: 1, done: { k: { at: new Date().toISOString() } } }, { now });
-  const after = fs.readdirSync(dir);
-  assert.ok(after.length <= 200, "写一次不该让数量涨过上限");
+  // 正在用的目录刚写过：不能被数量上限带走（新语义只删 7 天没写过的）
+  const active = path.join("/tmp", "pw-prune-active");
+  saveManifest(active, { version: 1, done: { k: { at: new Date().toISOString() } } }, { now });
+  assert.ok(fs.existsSync(manifestPath(active)), "刚写过的清单必须还在");
+  assert.equal(fs.readdirSync(dir).filter((n) => n.startsWith("recent-")).length, 250, "新鲜清单不能被数量上限删掉");
   fs.rmSync(dir, { recursive: true, force: true });
 });

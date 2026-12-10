@@ -19,6 +19,13 @@ const MAX_ENTRIES = 5000;
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 /** 清单文件数量上限：按输出目录分文件，用得多就会堆。 */
 const MAX_FILES = 200;
+/**
+ * 按数量清理时只动「这么久没写」的清单。
+ *
+ * 光看数量会删掉「上周用过、这周还没重跑」的目录，那类清单删了照样会让重跑
+ * 重新提交、重新扣额度。所以数量上限只对老文件生效；新鲜文件再多也留着。
+ */
+const MIN_PRUNE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * 清单放配置目录，不放进输出目录。
@@ -58,9 +65,23 @@ export function loadManifest(outDir) {
 export function saveManifest(outDir, data, { now = Date.now() } = {}) {
   const file = manifestPath(outDir);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  // 先并上磁盘上已有的 done：两个进程同时跑同一个输出目录时，
+  // 后写的那个原来会把先写的记录整份覆盖掉，结果两边都以为对方没处理过、重复提交。
+  // 合并只能缩小窗口，不能彻底消除竞态（没有文件锁），但足以避免"整份丢失"。
+  const merged = { ...data };
+  try {
+    const disk = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (disk && typeof disk === "object" && disk.done && typeof disk.done === "object") {
+      merged.done = { ...disk.done, ...data.done };
+    } else {
+      merged.done = { ...data.done };
+    }
+  } catch {
+    merged.done = { ...data.done };
+  }
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
-    fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
+    fs.writeFileSync(tmp, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(tmp, file);
   } finally {
     fs.rmSync(tmp, { force: true });
@@ -110,8 +131,13 @@ export function pruneManifests({ now = Date.now(), dir = manifestsDir() } = {}) 
     else keep.push(f);
   }
   if (keep.length > MAX_FILES) {
-    keep.sort((a, b) => a.mtime - b.mtime);
-    for (const f of keep.slice(0, keep.length - MAX_FILES)) drop(f);
+    const prunable = keep.filter((f) => now - f.mtime > MIN_PRUNE_AGE_MS);
+    if (prunable.length > 0) {
+      prunable.sort((a, b) => a.mtime - b.mtime);
+      // 只删老到可以动的那些，删到上限为止
+      const need = Math.min(prunable.length, keep.length - MAX_FILES);
+      for (const f of prunable.slice(0, need)) drop(f);
+    }
   }
   return { removed };
 }

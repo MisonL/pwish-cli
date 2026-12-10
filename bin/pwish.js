@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import fs from "node:fs";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
@@ -20,6 +21,7 @@ const { ApiError } = await import("../src/api.js");
 const { runUpgradeCheck } = await import("../src/upgrade.js");
 const { dim, red, yellow, reset, isJsonMode, isQuiet } = await import("../src/output.js");
 const { liveTaskIds } = await import("../src/tasks.js");
+const { runInterruptHook } = await import("../src/interrupt.js");
 
 /** --json 时错误也要机器可读：stdout 输出 {error:{code,message}}，人看的版本仍走 stderr。 */
 function jsonError(err) {
@@ -56,27 +58,41 @@ process.stdout.on("error", (e) => {
  * 不接的话进程直接被内核杀掉，用户手上什么都没有，只能重跑（二次扣费）。
  * 退出码按惯例分开：INT = 130、TERM = 143（128 + 信号号）。
  */
+/**
+ * 信号处理里必须用同步写。
+ *
+ * 管道上的 `process.stdout.write` 是异步刷的，紧接着 `process.exit()` 会把还没
+ * flush 的部分直接丢掉——被中断时最该看到的 task id 恰好可能只剩半截。
+ */
+function writeSyncAll(fd, text) {
+  const buf = Buffer.from(text, "utf8");
+  let off = 0;
+  while (off < buf.length) {
+    try {
+      off += fs.writeSync(fd, buf, off, buf.length - off);
+    } catch {
+      return; // 写不出去（EPIPE/EAGAIN）也不能挡住退出
+    }
+  }
+}
+
 function onSignal(exitCode) {
   if (interrupted) process.exit(exitCode); // 第二次连按就硬退
   interrupted = true;
+  // 先把批量的处理清单落盘：中断时已经成功的那些必须记账，否则重跑会重复扣额度
+  runInterruptHook();
   const ids = liveTaskIds();
   // --json 下 stdout 必须是它能解析的东西：只退出不输出，脚本会拿到空字符串
   if (isJsonMode()) {
-    try {
-      process.stdout.write(
-        `${JSON.stringify({ error: { code: "INTERRUPTED", message: "已中断", taskIds: ids } })}\n`,
-      );
-    } catch {
-      /* 写不出去也要继续退出 */
-    }
+    writeSyncAll(1, `${JSON.stringify({ error: { code: "INTERRUPTED", message: "已中断", taskIds: ids } })}\n`);
   }
-  process.stderr.write(`\n${yellow}! 已中断${reset}\n`);
+  writeSyncAll(2, `\n${yellow}! 已中断${reset}\n`);
   if (ids.length) {
-    process.stderr.write(`  这些任务已在服务端创建（额度已扣），稍后可用 \`pwish task <id>\` 取回：\n`);
-    for (const id of ids) process.stderr.write(`    ${id}\n`);
-    process.stderr.write(`  ${dim}注意：直接重跑会把同样的图再建一遍任务、再扣一次额度${reset}\n`);
+    writeSyncAll(2, `  这些任务已在服务端创建（额度已扣），稍后可用 \`pwish task <id>\` 取回：\n`);
+    for (const id of ids) writeSyncAll(2, `    ${id}\n`);
+    writeSyncAll(2, `  ${dim}注意：直接重跑会把同样的图再建一遍任务、再扣一次额度${reset}\n`);
   } else {
-    process.stderr.write("  没有已创建的任务。\n");
+    writeSyncAll(2, "  没有已创建的任务。\n");
   }
   process.exit(exitCode);
 }

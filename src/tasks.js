@@ -583,7 +583,11 @@ export function writeAllSync(fd, buf, write = fs.writeSync) {
   let written = 0;
   while (written < buf.length) {
     // write 可注入：node:fs 的属性不可重定义，测试没法 mock，只能从这里下手
-    written += write(fd, buf, written, buf.length - written);
+    const n = write(fd, buf, written, buf.length - written);
+    // write 返回 0 不会推进 offset，循环会永远转下去。普通文件不该发生，
+    // 但真发生了要报错（EIO），而不是把进程卡在这里等用户 Ctrl-C。
+    if (n === 0) throw new Error(`写入 ${buf.length} 字节时底层返回 0，放弃以免死循环`);
+    written += n;
   }
   return written;
 }

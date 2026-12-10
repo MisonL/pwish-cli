@@ -21,6 +21,7 @@ import {
   clearProgress,
   createProgressReporter,
 } from "./output.js";
+import { setInterruptHook } from "./interrupt.js";
 import {
   loadManifest,
   saveManifest,
@@ -1092,6 +1093,28 @@ async function cmdBatch(args) {
   const manifestDir = args.flags.out || args.flags.o || loadConfig().outDir;
   const manifest = loadManifest(manifestDir);
   let recorded = 0;
+  // 边跑边记：Ctrl-C / SIGTERM 时最多丢「正在处理的那几张」，而不是整批都不记账
+  // （不记账的后果是重跑时重复提交、重复扣额度）。按 2 秒节流，避免每张图都写一次盘。
+  let lastPersist = 0;
+  let persistFailed = false;
+  const persist = (force = false) => {
+    if (recorded === 0) return; // 一条都没记时别凭空建空清单
+    const t = Date.now();
+    if (!force && t - lastPersist < 2000) return;
+    lastPersist = t;
+    try {
+      saveManifest(manifestDir, manifest);
+      persistFailed = false;
+    } catch (err) {
+      if (!persistFailed) {
+        persistFailed = true;
+        log(`${yellow}! 处理清单写入失败（本批结果不受影响）：${err.message}${reset}`);
+      }
+    }
+  };
+
+  // 中断时同步落盘：信号处理里没有机会再走 await
+  setInterruptHook(() => persist(true));
   let alreadyDone = [];
   const batchKeys = new Map();
   for (const f of inputs) {
@@ -1190,6 +1213,7 @@ async function cmdBatch(args) {
           if (key) {
             recordDone(manifest, key, { tool: name, file });
             recorded += 1;
+            persist();
           }
         }
         results[index] = {
@@ -1231,16 +1255,9 @@ async function cmdBatch(args) {
   const done = results.filter(Boolean);
   const { ok, partial, failed, skipped } = summarizeBatch(done, inputs.length);
   const downloadsFailed = done.flatMap((r) => r.downloadsFailed || []);
-  // 清单在整批结束后落盘（中途 Ctrl-C 不会执行到这里——所以「已成功但没记账」的那几张
-  // 下次仍会重跑，这是保守方向：宁可多花一次，也不要漏掉一张图）
-  // 只在真有新记录时落盘：失败的批次不该凭空创建一个空清单
-  if (recorded > 0) {
-    try {
-      saveManifest(manifestDir, manifest);
-    } catch (err) {
-      log(`${yellow}! 处理清单写入失败（不影响本次结果）：${err.message}${reset}`);
-    }
-  }
+  // 收尾强制落盘一次，把最后 2 秒窗口里的记录补上
+  persist(true);
+  setInterruptHook(null);
 
   if (args.flags.json) {
     json({
