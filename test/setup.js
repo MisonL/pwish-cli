@@ -12,6 +12,27 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+/**
+ * 临时目录也收进本次运行的一个目录里，退出时整棵删掉。
+ *
+ * 起因：62 处 `mkdtempSync(os.tmpdir(), "pw-xxx-")` 里只有一部分挂了清理，跑得越多
+ * 在系统临时目录里堆得越多（本机 9 天堆了 1310 个，共 88 KB）。逐个补清理容易漏，
+ * 而且子进程（e2e 会 spawn bin/pwish.js）也会往同一个地方写；把 TMPDIR 指到本次
+ * 运行的目录，子进程跟着继承，退出时一起删。`os.tmpdir()` 每次调用都重读环境变量
+ * （实测 Node 24），所以在这里设有效。
+ */
+const runTmp = fs.mkdtempSync(path.join(os.tmpdir(), "pw-run-"));
+process.env.TMPDIR = runTmp;
+process.env.TMP = runTmp;
+process.env.TEMP = runTmp;
+process.on("exit", () => {
+  try {
+    fs.rmSync(runTmp, { recursive: true, force: true });
+  } catch {
+    /* 删不掉就留给系统清，别在退出阶段抛错 */
+  }
+});
+
 if (!process.env.PWISH_TEST_KEEP_CONFIG) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pwish-test-cfg-"));
   process.env.PWISH_CONFIG_DIR = dir;
