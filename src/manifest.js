@@ -101,13 +101,24 @@ function migrateLegacyManifest(outDir) {
   const from = path.join(dir, `${legacy}.json`);
   const to = path.join(dir, `${key}.json`);
   if (!fs.existsSync(from)) return;
+  // 先硬链接：同目录同一文件系统，link 是**原子**的，目标已存在直接 EEXIST，
+  // 既不会覆盖别人正在用的清单，也不会出现「目标文件写了一半被读到」的窗口
+  // （copyFileSync + EXCL 能防覆盖，但不是原子的）。链接成功再删老键。
   try {
-    // COPYFILE_EXCL：即使守卫之后另一进程刚建好新清单，也不会把人家正在用的那份覆盖掉。
-    // 复制成功后再删老键；任何一步失败都保留老清单，不会丢记录。
-    fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
+    fs.linkSync(from, to);
+  } catch (err) {
+    if (err?.code === "EEXIST") return;
+    // 文件系统不支持硬链接（exFAT 等）时退回带 EXCL 的复制：仍是「不覆盖」，只是不保证原子读
+    try {
+      fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
+    } catch {
+      return; // 搬不动就留着老清单：新键从空清单开始，只是这次重跑多处理几张
+    }
+  }
+  try {
     fs.unlinkSync(from);
   } catch {
-    /* 目标已存在或搬不动就算了：新键那份是更新的，老键留着不删也无害 */
+    /* 删不掉也无害：新键已是同一份内容（硬链接），老键下次还会命中同一个迁移分支 */
   }
 }
 

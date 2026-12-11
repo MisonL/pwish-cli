@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -200,6 +201,25 @@ test("老键迁移不会覆盖刚被另一进程建好的新清单", async () =>
     loadManifest(out); // 触发迁移
     assert.deepEqual(Object.keys(loadManifest(out).done), ["fresh"], "不能覆盖新清单");
     assert.ok(fs.existsSync(path.join(mfDir, `${legacy}.json`)), "老清单也不能删，避免丢记录");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("老键迁移是原子链接：成功搬家、记录完整", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-mig2-"));
+  const out = path.join(dir, "out");
+  try {
+    fs.mkdirSync(out);
+    const mfDir = path.join(process.env.PWISH_CONFIG_DIR, "manifests");
+    fs.mkdirSync(mfDir, { recursive: true });
+    const legacy = createHash("sha256").update(path.resolve(out)).digest("hex").slice(0, 16);
+    const target = manifestPath(out);
+    if (path.basename(target) === `${legacy}.json`) return; // 该平台上老键就是新键
+    fs.writeFileSync(path.join(mfDir, `${legacy}.json`), JSON.stringify({ version: 1, done: { moved: {} } }));
+    assert.deepEqual(Object.keys(loadManifest(out).done), ["moved"], "老记录要能读到");
+    assert.ok(fs.existsSync(target), "新键必须有文件");
+    assert.ok(!fs.existsSync(path.join(mfDir, `${legacy}.json`)), "搬完删老键");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
