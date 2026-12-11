@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { scrubText } from "./redact.js";
 import { netFetch } from "./net.js";
 import { sanitizeName, fitName } from "./filename.js";
 import { assertImageBytes, sniffImageExt } from "./imagebytes.js";
@@ -50,13 +51,22 @@ export async function pollTask(
       const fatal = ["UNAUTHORIZED", "INVALID_PARAM", "BAD_ID", "NO_TOKEN"];
       if (fatal.includes(String(err?.code || "")) || Number(err?.status) === 401 || Number(err?.status) === 403) throw err;
       errorCount += 1;
-      if (errorCount >= maxConsecutiveErrors) throw err;
+      if (errorCount >= maxConsecutiveErrors) {
+        // 和超时路径保持一致：把已经观测到的最后一次状态挂在错误上。
+        // 否则「轮询到 99% 网络抖了 5 次」这条路上，用户连任务 id 都拿不到，只能重跑（二次扣额度）。
+        if (last && !err.payload) err.payload = last;
+        throw err;
+      }
       await new Promise((r) => setTimeout(r, pollDelay(intervalMs)));
       continue;
     }
     if (!data) {
       missCount += 1;
-      if (missCount > 10) throw new Error("任务查询连续失败，已放弃");
+      if (missCount > 10) {
+        const gone = new Error("任务查询连续失败，已放弃");
+        if (last) gone.payload = last;
+        throw gone;
+      }
     } else {
       missCount = 0;
       last = data;
@@ -519,7 +529,7 @@ export async function downloadImage(url, outDir, basename, fallbackExt = ".png",
       res = await netFetch(current, { signal: AbortSignal.timeout(timeoutMs), redirect: "manual" });
     }
     if (res.status >= 300 && res.status < 400) {
-      const loop = new Error(`结果地址重定向次数过多：${safeUrl.slice(0, 120)}`);
+      const loop = new Error(`结果地址重定向次数过多：${scrubText(safeUrl.slice(0, 120))}`);
         loop.code = "BAD_URL";
         throw loop;
     }
@@ -527,14 +537,14 @@ export async function downloadImage(url, outDir, basename, fallbackExt = ".png",
     // 包装时要把 code/status 带过去：重试判定只认这两个字段，
     // 丢了就会把「地址不合法」「404」当成网络抖动重试三次。
     const wrapped = new Error(
-      err.name === "TimeoutError" ? `下载超时（${Math.round(timeoutMs / 1000)}s）` : `下载失败：${err.message}`,
+      err.name === "TimeoutError" ? `下载超时（${Math.round(timeoutMs / 1000)}s）` : `下载失败：${scrubText(err.message)}`,
     );
     if (err.code) wrapped.code = err.code;
     if (err.status) wrapped.status = err.status;
     throw wrapped;
   }
   if (!res.ok) {
-    const httpErr = new Error(`下载失败 HTTP ${res.status}：${safeUrl.slice(0, 120)}`);
+    const httpErr = new Error(`下载失败 HTTP ${res.status}：${scrubText(safeUrl.slice(0, 120))}`);
     // 必须有状态码：上面的重试判定靠它区分「该重试的网络问题」和「403/404 别白等三次」
     httpErr.status = res.status;
     throw httpErr;
@@ -542,7 +552,7 @@ export async function downloadImage(url, outDir, basename, fallbackExt = ".png",
   const declared = Number(res.headers?.get?.("content-length"));
   if (Number.isFinite(declared) && declared > MAX_DOWNLOAD_BYTES) {
     const tooBig = new Error(
-      `结果文件过大（${Math.round(declared / 1048576)} MB，上限 ${MAX_DOWNLOAD_BYTES / 1048576} MB）：${safeUrl.slice(0, 120)}`,
+      `结果文件过大（${Math.round(declared / 1048576)} MB，上限 ${MAX_DOWNLOAD_BYTES / 1048576} MB）：${scrubText(safeUrl.slice(0, 120))}`,
     );
     tooBig.code = "TOO_LARGE";
     throw tooBig;

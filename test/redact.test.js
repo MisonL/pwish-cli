@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const { scrubText, redactValue } = await import("../src/redact.js");
+
+test("签名下载地址里的凭据参数要打码，其余部分保留", () => {
+  // OSS 的预签名地址形如 ?OSSAccessKeyId=…&Signature=…&security-token=…
+  // 它会被拼进「下载失败 HTTP 403：<url>」这类消息，直接进 stderr 和 --json 的 stdout。
+  const url =
+    "https://b.oss-cn-shenzhen.aliyuncs.com/out/a.png?OSSAccessKeyId=STS.Nabc&Expires=1700000000&" +
+    "Signature=Zm9v%2Bbar%3D&security-token=CAIS%2Bxyz&x-oss-process=image/resize";
+  const out = scrubText(url);
+  assert.ok(!out.includes("STS.Nabc"), "AccessKeyId 不能留");
+  assert.ok(!out.includes("Zm9v"), "Signature 不能留");
+  assert.ok(!out.includes("CAIS"), "security-token 不能留");
+  assert.ok(out.includes("b.oss-cn-shenzhen.aliyuncs.com/out/a.png"), "主机与路径要留着，否则没法排查");
+  assert.ok(out.includes("Expires=1700000000"), "过期时间不是凭据，保留");
+  assert.ok(out.includes("x-oss-process=image/resize"), "普通参数保留");
+});
+
+test("Bearer / Basic 整段替换，普通文本不动", () => {
+  assert.equal(scrubText("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abc.def"), "Authorization: Bearer ***");
+  assert.equal(scrubText("头 OSS STS.abc:Zm9v"), "头 OSS ***");
+  const plain = "下载失败 HTTP 404：https://example.com/a.png";
+  assert.equal(scrubText(plain), plain);
+  assert.equal(scrubText(""), "");
+  assert.equal(scrubText(undefined), undefined);
+});
+
+test("redactValue 按字段名脱敏，且钻进字符串值里", () => {
+  const payload = {
+    credential: { access_key_secret: "s", access_key_id: "i" },
+    items: [{ security_token: "t" }, { note: "Signature=abc123", keep: "ok" }],
+  };
+  const out = redactValue(payload);
+  assert.equal(out.credential, "***", "命中字段名的整棵子树直接替换");
+  assert.equal(out.items[0].security_token, "***");
+  assert.equal(out.items[1].note, "Signature=***");
+  assert.equal(out.items[1].keep, "ok", "无关字段不能动");
+});

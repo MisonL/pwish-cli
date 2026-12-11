@@ -89,3 +89,29 @@ test("state=15021 立即判失败并说明已过期，而不是等到超时", as
   );
   assert.ok(Date.now() - started < 1000, "应该立即失败，不该轮询到超时");
 });
+
+test("连续网络错误放弃时，带上已观测到的任务状态（别让用户只能重跑）", async () => {
+  const { pollTask } = await import("../src/tasks.js");
+  let calls = 0;
+  await assert.rejects(
+    () =>
+      pollTask(
+        async () => {
+          calls += 1;
+          // 第一次给一个「还在跑」的状态，之后连续报网络错误
+          if (calls === 1) return { task_id: "t-1", state: 0, progress: 42 };
+          const err = new Error("fetch failed");
+          err.code = "NETWORK_ERROR";
+          throw err;
+        },
+        { intervalMs: 1, timeoutMs: 5000, maxConsecutiveErrors: 3 },
+      ),
+    (err) => {
+      assert.equal(err.code, "NETWORK_ERROR");
+      assert.ok(err.payload, "要挂上最后一次观测，否则任务 id 和进度全丢");
+      assert.equal(err.payload.task_id, "t-1");
+      assert.equal(err.payload.progress, 42);
+      return true;
+    },
+  );
+});

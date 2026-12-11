@@ -11,6 +11,21 @@ export function configDir() {
   return CONFIG_DIR;
 }
 
+/**
+ * 收紧一个已存在路径的权限（best effort）。
+ *
+ * `mkdirSync(mode)` / `writeFileSync(mode)` 的 mode **只在创建时生效**：目录要是
+ * 历史上被别的工具建成 0777，或者用户从备份里恢复出来，我们写的 token 就躺在一个
+ * 别人可读的目录里。每次运行时纠正一次，代价是一次无用的 chmod。
+ */
+export function tightenPerms(target, mode) {
+  try {
+    fs.chmodSync(target, mode);
+  } catch {
+    /* 只读挂载、exFAT、Windows 上拿不到 POSIX 权限：不因为收紧失败就报错 */
+  }
+}
+
 const DEFAULTS = {
   apiBase: "https://aw.aoscdn.com/app/picwish",
   productId: 482,
@@ -70,6 +85,7 @@ export function saveConfig(patch) {
   const next = { ...DEFAULTS, ...file, ...patch };
   delete next.tokenFix;
   fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+  tightenPerms(CONFIG_DIR, 0o700);
   // 先在内存里限制权限，避免 0644 的窗口期
   // 文件名带随机后缀，并用 wx（O_EXCL）独占创建：固定 `${pid}.tmp` 是可预测的，
   // 配置目录一旦被别人可写（历史上被别的工具建成 0777、或 HOME 在共享盘），
@@ -129,10 +145,19 @@ export function readCachedUser() {
 
 export function writeCachedUser(user) {
   fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+  tightenPerms(CONFIG_DIR, 0o700);
   // 和 saveConfig 一样走「临时文件 + rename」：直接覆盖写时，进程被 Ctrl-C
   // 或磁盘满会留下半截 JSON。读侧虽然会兜住（返回 null），但缓存就白丢了
+  tightenPerms(CONFIG_DIR, 0o700);
   const file = path.join(CONFIG_DIR, "user.json");
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(user, null, 2)}\n`, { mode: 0o600 });
+  // 随机名 + wx：固定 `${pid}.tmp` 是可预测的，目录一旦可写就能预置软链把写入引到别处
+  const tmp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  const fd = fs.openSync(tmp, "wx", 0o600);
+  try {
+    fs.writeFileSync(fd, `${JSON.stringify(user, null, 2)}\n`);
+  } finally {
+    fs.closeSync(fd);
+  }
   fs.renameSync(tmp, file);
+  tightenPerms(file, 0o600);
 }

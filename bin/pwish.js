@@ -30,7 +30,7 @@ function jsonError(err) {
   const payload = {
     error: {
       code: err?.code || err?.name || "ERROR",
-      message: String(err?.message || err),
+      message: scrubText(String(err?.message || err)),
       ...(err?.taskIds ? { taskIds: err.taskIds } : {}),
     },
   };
@@ -111,15 +111,7 @@ process.on("SIGTERM", () => onSignal(143));
  * access_key_secret、security_token 这类字段（授权接口的成功体就带），
  * 一旦被网关包装进错误体就会原样进 CI 日志。按字段名脱敏，不赌服务端形状。
  */
-function redact(value, depth = 0) {
-  if (depth > 6 || value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map((v) => redact(v, depth + 1));
-  const out = {};
-  for (const [k, v] of Object.entries(value)) {
-    out[k] = /secret|token|password|authorization|credential/i.test(k) ? "***" : redact(v, depth + 1);
-  }
-  return out;
-}
+const { redactValue: redact, scrubText } = await import("../src/redact.js");
 
 try {
   const code = await main(process.argv.slice(2));
@@ -127,17 +119,17 @@ try {
 } catch (err) {
   jsonError(err);
   if (err instanceof UserError) {
-    process.stderr.write(`${red}✗ ${err.message}${reset}\n`);
+    process.stderr.write(`${red}✗ ${scrubText(err.message)}${reset}\n`);
     if (err.hint) process.stderr.write(`${err.hint}\n`);
     // 未登录 → 3；「没找到」属于任务层面失败 → 1；其余是参数/用法错误 → 2
     const TASK_LEVEL = new Set(["NOT_FOUND", "NO_RESULT"]);
     process.exitCode = err.code === "NO_TOKEN" ? 3 : TASK_LEVEL.has(err.code) ? 1 : 2;
   } else if (err instanceof ApiError) {
-    process.stderr.write(`${red}✗ ${err.message}${reset}\n`);
+    process.stderr.write(`${red}✗ ${scrubText(err.message)}${reset}\n`);
     if (process.env.PWISH_DEBUG) process.stderr.write(`${JSON.stringify(redact(err.payload), null, 2)}\n`);
     process.exitCode = err.code === "UNAUTHORIZED" || err.code === "NO_TOKEN" ? 3 : 1;
   } else {
-    process.stderr.write(`${red}✗ ${err?.message || err}${reset}\n`);
+    process.stderr.write(`${red}✗ ${scrubText(err?.message || err)}${reset}\n`);
     if (process.env.PWISH_DEBUG) process.stderr.write(`${err?.stack}\n`);
     process.exitCode = 1;
   }

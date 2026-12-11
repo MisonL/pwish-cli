@@ -109,3 +109,22 @@ test("writeCachedUser 是原子写：失败时不会留下半截 JSON", async ()
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("已存在的宽松配置目录会被收紧到 0700", async (t) => {
+  if (process.platform === "win32") return t.skip("Windows 没有 POSIX 权限位");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-perm-"));
+  const saved = process.env.PWISH_CONFIG_DIR;
+  process.env.PWISH_CONFIG_DIR = dir;
+  try {
+    // 模拟「历史遗留的 0777 目录」：mkdirSync 的 mode 只在创建时生效
+    fs.chmodSync(dir, 0o777);
+    const mod = await import(`../src/config.js?t=${Date.now()}`);
+    mod.saveConfig({ userId: 1 });
+    assert.equal(fs.statSync(dir).mode & 0o777, 0o700, "目录权限要纠正");
+    assert.equal(fs.statSync(path.join(dir, "config.json")).mode & 0o777, 0o600, "配置文件要 0600");
+  } finally {
+    if (saved === undefined) delete process.env.PWISH_CONFIG_DIR;
+    else process.env.PWISH_CONFIG_DIR = saved;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -102,6 +102,10 @@ export class ApiError extends Error {
 /** 幂等 GET 可重试的错误：网络抖动、网关 5xx、限流 429。 */
 export function isRetryable(err) {
   if (!err) return false;
+  // 业务码优先于 HTTP 码判定：站点对「服务端处理失败」「算粒不足」回的是 HTTP 5xx 包着 body.status，
+  // 只看状态码就会把已经确定的业务失败重试三次（15546 重试不会变多，白等）。
+  const mappedCodes = new Set(Object.values(API_ERRORS).map(([code]) => code));
+  if (err.code && mappedCodes.has(err.code)) return false;
   // 超时也值得重试一次（服务端偶发慢），但单独打码，脚本能区分「慢」与「断」
   if (err.code === "NETWORK_ERROR" || err.code === "TIMEOUT") return true;
   // 关键：网关错误页通常是 HTML，此时 err.payload 为空，HTTP 码在 err.status 上

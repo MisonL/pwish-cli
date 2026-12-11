@@ -114,3 +114,18 @@ test("响应体是字面量 null 时给出可读错误，而不是 TypeError", a
     globalThis.fetch = realFetch;
   }
 });
+
+test("业务码包在 5xx 里时不当网络错误重试", async () => {
+  const { isRetryable, ApiError } = await import("../src/api.js");
+  // 站点对「算粒不足」「服务端处理失败」回的是 HTTP 5xx + body.status=15xxx
+  const quota = new ApiError("算粒不足", { status: 500, code: "CREDIT_NOT_ENOUGH" });
+  assert.equal(isRetryable(quota), false, "重试 15546 不会让额度变多");
+  const server = new ApiError("服务端处理失败", { status: 500, code: "SERVER_ERROR" });
+  assert.equal(isRetryable(server), false, "15028 的文案就是「重试通常无效」");
+  // 真正的传输层错误仍然可重试
+  assert.equal(isRetryable(new ApiError("网关错误", { status: 502, code: "BAD_RESPONSE" })), true);
+  assert.equal(isRetryable(new ApiError("限流", { status: 429, code: "API_429" })), true);
+  const net = new Error("boom");
+  net.code = "NETWORK_ERROR";
+  assert.equal(isRetryable(net), true);
+});

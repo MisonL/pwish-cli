@@ -1,0 +1,60 @@
+/**
+ * 脱敏：把凭据从「要给用户看的东西」里摘掉。
+ *
+ * 起因：下载失败的消息里带了完整的结果地址，而 OSS 的签名地址是
+ * `?OSSAccessKeyId=…&Signature=…&security-token=…`——它不进 `PWISH_DEBUG` 也会
+ * 直接进 stderr 和 `--json` 的 stdout。用户把报错贴进 issue、CI 把日志传给第三方，
+ * 这个短期凭据就跟着走了。签名地址有效期通常 2 小时，够用。
+ *
+ * 两条规则分开：
+ * - `scrubText`：处理字符串。按**值**的形状匹配（不管字段叫什么），
+ *   覆盖 Bearer、Signature=、OSSAccessKeyId=、常见 token 查询参数。
+ * - `redactValue`：处理对象。按**字段名**匹配，配合 JSON 调试输出用。
+ */
+
+const SECRET_KEY = /secret|token|password|authorization|credential|signature|api[_-]?key/i;
+
+/** URL 查询串里这些参数名一律打码（大小写不敏感，兼容 OSS/AWS 各种写法）。 */
+const SECRET_QUERY =
+  /^(signature|ossaccesskeyid|security-token|x-oss-security-token|accesskeyid|access_key_id|token|api[_-]?key|secret|key-pair-id|policy)$/i;
+
+/** 文本里出现 `名字=值` 时，替换值。名字部分原样保留，方便定位是哪个参数。 */
+const SECRET_NAMES = "signature|ossaccesskeyid|security-token|x-oss-security-token|access_key_id|accesskeyid";
+const SECRET_NAMES2 = "access_key_secret|security_token|token|api[_-]?key|secret";
+/** 文本里出现 `名字=值` 时替换值；名字保留，方便定位是哪个参数。 */
+const SECRET_ASSIGN = new RegExp(
+  `(\\b(?:${SECRET_NAMES}|${SECRET_NAMES2})\\b\\s*[=:]\\s*)("[^"]*"|'[^']*'|[^\\s&,;"'}]+)`,
+  "gi",
+);
+
+/** `Bearer xxx` / `Basic xxx` 这类整段替换。 */
+const SECRET_SCHEME = /\b(Bearer|Basic|OSS)\s+[A-Za-z0-9._~+/=:-]{8,}/g;
+
+const MASK = "***";
+
+/** 把一段文本里的凭据形状打码；非字符串原样返回。 */
+export function scrubText(input) {
+  if (typeof input !== "string" || input === "") return input;
+  let out = input
+    .replace(SECRET_SCHEME, (_m, scheme) => `${scheme} ${MASK}`)
+    .replace(SECRET_ASSIGN, (_m, prefix) => `${prefix}${MASK}`);
+  // 查询串里的签名参数：`?a=1&Signature=xxx&b=2` —— 上面的 SECRET_ASSIGN 已经把值吃了，
+  // 这里再兜一层 base64/百分号编码的情况（值里可能带 & 以外的转义字符）
+  out = out.replace(/([?&])([^=&\s]+)=([^&\s]*)/g, (m, sep, name, value) =>
+    SECRET_QUERY.test(name) ? `${sep}${name}=${MASK}` : m,
+  );
+  return out;
+}
+
+/** 递归按字段名脱敏；用于把接口响应体整段打出来之前的处理。 */
+export function redactValue(value, depth = 0) {
+  if (depth > 6 || value === null) return value;
+  if (typeof value === "string") return scrubText(value);
+  if (typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((v) => redactValue(v, depth + 1));
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    out[k] = SECRET_KEY.test(k) ? MASK : redactValue(v, depth + 1);
+  }
+  return out;
+}
