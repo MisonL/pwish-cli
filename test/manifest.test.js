@@ -165,3 +165,42 @@ test("符号链接输出目录与真实路径共用一个清单（--skip-existin
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("输出目录还不存在时，键不随目录创建而变化", () => {
+  // 前一版对整条路径 realpathSync：目录不存在时退回 resolve，于是同一个 -o
+  // 在「批量开始前」和「目录被创建后」算出两个键，--skip-existing 失效。
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-key-"));
+  const out = path.join(dir, "not-created-yet", "out");
+  try {
+    const before = manifestPath(out);
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.mkdirSync(out);
+    const after = manifestPath(out);
+    assert.equal(after, before, "目录创建前后必须落到同一个清单");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("老键迁移不会覆盖刚被另一进程建好的新清单", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-mig-"));
+  const out = path.join(dir, "out");
+  try {
+    fs.mkdirSync(out);
+    const mfDir = path.join(process.env.PWISH_CONFIG_DIR, "manifests");
+    fs.mkdirSync(mfDir, { recursive: true });
+    // 造一个「老键」：把 resolved 路径的哈希算出来（不依赖 realpath 结果）
+    const crypto = await import("node:crypto");
+    const legacy = crypto.createHash("sha256").update(path.resolve(out)).digest("hex").slice(0, 16);
+    const newKey = path.basename(manifestPath(out), ".json");
+    if (legacy === newKey) return; // 该平台上两个键相同，无需迁移测试
+    fs.writeFileSync(path.join(mfDir, `${legacy}.json`), JSON.stringify({ version: 1, done: { old: {} } }));
+    // 目标已存在：另一进程刚建好的新清单
+    fs.writeFileSync(path.join(mfDir, `${newKey}.json`), JSON.stringify({ version: 1, done: { fresh: {} } }));
+    loadManifest(out); // 触发迁移
+    assert.deepEqual(Object.keys(loadManifest(out).done), ["fresh"], "不能覆盖新清单");
+    assert.ok(fs.existsSync(path.join(mfDir, `${legacy}.json`)), "老清单也不能删，避免丢记录");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

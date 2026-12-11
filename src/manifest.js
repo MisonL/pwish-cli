@@ -39,20 +39,30 @@ export function manifestsDir() {
 }
 
 /**
- * 清单键：解析成真实路径再哈希。
+ * 清单键：**最长存在前缀做 realpath，剩下原样拼回去**。
  *
  * 只用 `path.resolve` 时，macOS 上 `-o /tmp/x` 与 `-o /private/tmp/x` 会算出两个键、
- * 两份清单，`--skip-existing` 互不相认（重跑就重复提交）。`realpath` 让它们落到同一个文件；
- * 目录还不存在时退回 resolve（第一次写之前本来也没有清单可认）。
+ * 两份清单，`--skip-existing` 互不相认（重跑就重复提交）。
+ * 但直接对整条路径 realpath 也有问题：目录还不存在时失败，键会随「目录何时被创建」变化——
+ * 同一个 `-o` 在批量开始前与开始后算出的键不同。这里只解析**存在的最长前缀**：
+ * `/tmp/x/out` 里 `/tmp` 解析成 `/private/tmp`，`x/out` 原样保留，目录建不建都不影响键。
  */
 function manifestKey(outDir) {
   const resolved = path.resolve(outDir);
-  let real = resolved;
-  try {
-    real = fs.realpathSync(resolved);
-  } catch {
-    /* 输出目录可能还没建：用 resolve 的结果，建目录后再写时键就一致了 */
+  const parts = resolved.split(path.sep);
+  let prefix = path.sep;
+  let i = 1; // parts[0] 在绝对路径下是空串
+  for (; i < parts.length; i += 1) {
+    const candidate = path.join(prefix, parts[i]);
+    try {
+      if (fs.realpathSync(candidate) !== candidate) prefix = fs.realpathSync(candidate);
+      else prefix = candidate;
+    } catch {
+      break; // 遇到第一个不存在的组件就停，后面的按字面拼
+    }
   }
+  const rest = parts.slice(i).join(path.sep);
+  const real = rest ? path.join(prefix, rest) : prefix;
   const legacy = createHash("sha256").update(resolved).digest("hex").slice(0, 16);
   const key = createHash("sha256").update(real).digest("hex").slice(0, 16);
   return { key, legacy, moved: key !== legacy };
@@ -73,11 +83,14 @@ function migrateLegacyManifest(outDir) {
   const dir = manifestsDir();
   const from = path.join(dir, `${legacy}.json`);
   const to = path.join(dir, `${key}.json`);
-  if (fs.existsSync(to) || !fs.existsSync(from)) return;
+  if (!fs.existsSync(from)) return;
   try {
-    fs.renameSync(from, to);
+    // COPYFILE_EXCL：即使守卫之后另一进程刚建好新清单，也不会把人家正在用的那份覆盖掉。
+    // 复制成功后再删老键；任何一步失败都保留老清单，不会丢记录。
+    fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
+    fs.unlinkSync(from);
   } catch {
-    /* 搬不动就算了：新键会从空清单开始，只是这一次重跑多处理几张 */
+    /* 目标已存在或搬不动就算了：新键那份是更新的，老键留着不删也无害 */
   }
 }
 
