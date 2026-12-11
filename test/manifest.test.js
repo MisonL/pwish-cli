@@ -114,3 +114,54 @@ test("清单文件会按天数和数量清理：老的不留，正用的不碰",
   assert.equal(fs.readdirSync(dir).filter((n) => n.startsWith("recent-")).length, 250, "新鲜清单不能被数量上限删掉");
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("读清单出错（不是 ENOENT）时宁可抛错，也不整份覆盖对方记录", () => {
+  // 旧实现把任何读失败都当成「没有清单」，直接拿自己的 done 覆盖整份文件——
+  // EBUSY / EPERM（Windows 上对方正开着文件）时，对方 2 秒内的记录就被抹掉了。
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-mfread-"));
+  const out = path.join(dir, "out");
+  try {
+    saveManifest(out, { version: 1, done: { keep: { at: "1" } } });
+    const file = manifestPath(out);
+    const realRead = fs.readFileSync;
+    // 只让「读清单」这一下失败，模拟文件被别的进程独占
+    fs.readFileSync = (target, ...rest) => {
+      if (String(target) === file) {
+        const err = new Error("resource busy");
+        err.code = "EBUSY";
+        throw err;
+      }
+      return realRead(target, ...rest);
+    };
+    try {
+      assert.throws(() => saveManifest(out, { version: 1, done: { mine: { at: "2" } } }), /resource busy/);
+    } finally {
+      fs.readFileSync = realRead;
+    }
+    // 抛错之后磁盘上的记录必须还是原来那条，没有被自己那份覆盖掉
+    assert.deepEqual(Object.keys(loadManifest(out).done), ["keep"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("符号链接输出目录与真实路径共用一个清单（--skip-existing 不会各算各的）", () => {
+  // macOS 上 /tmp 是 /private/tmp 的符号链接，只按 path.resolve 算键会生成两份清单
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-link-"));
+  const real = path.join(dir, "real");
+  const link = path.join(dir, "link");
+  fs.mkdirSync(real);
+  try {
+    fs.symlinkSync(real, link);
+  } catch {
+    fs.rmSync(dir, { recursive: true, force: true });
+    return; // Windows 无权限建软链：跳过这条
+  }
+  try {
+    saveManifest(real, { version: 1, done: { a: { at: "1" } } });
+    assert.equal(manifestPath(link), manifestPath(real), "两个路径必须落到同一个清单文件");
+    assert.deepEqual(Object.keys(loadManifest(link).done), ["a"], "从链接读也要读到同一份记录");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

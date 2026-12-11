@@ -38,9 +38,47 @@ export function manifestsDir() {
   return path.join(configDir(), "manifests");
 }
 
+/**
+ * 清单键：解析成真实路径再哈希。
+ *
+ * 只用 `path.resolve` 时，macOS 上 `-o /tmp/x` 与 `-o /private/tmp/x` 会算出两个键、
+ * 两份清单，`--skip-existing` 互不相认（重跑就重复提交）。`realpath` 让它们落到同一个文件；
+ * 目录还不存在时退回 resolve（第一次写之前本来也没有清单可认）。
+ */
+function manifestKey(outDir) {
+  const resolved = path.resolve(outDir);
+  let real = resolved;
+  try {
+    real = fs.realpathSync(resolved);
+  } catch {
+    /* 输出目录可能还没建：用 resolve 的结果，建目录后再写时键就一致了 */
+  }
+  const legacy = createHash("sha256").update(resolved).digest("hex").slice(0, 16);
+  const key = createHash("sha256").update(real).digest("hex").slice(0, 16);
+  return { key, legacy, moved: key !== legacy };
+}
+
 export function manifestPath(outDir) {
-  const key = createHash("sha256").update(path.resolve(outDir)).digest("hex").slice(0, 16);
+  const { key } = manifestKey(outDir);
   return path.join(manifestsDir(), `${key}.json`);
+}
+
+/**
+ * 老版本的键（未做 realpath）如果存在就把记录搬过来，避免升级后第一次重跑重复扣额度。
+ * 只在两个键不同、且新键还没有文件时搬；搬完删旧的（里面记录已并进去）。
+ */
+function migrateLegacyManifest(outDir) {
+  const { key, legacy, moved } = manifestKey(outDir);
+  if (!moved) return;
+  const dir = manifestsDir();
+  const from = path.join(dir, `${legacy}.json`);
+  const to = path.join(dir, `${key}.json`);
+  if (fs.existsSync(to) || !fs.existsSync(from)) return;
+  try {
+    fs.renameSync(from, to);
+  } catch {
+    /* 搬不动就算了：新键会从空清单开始，只是这一次重跑多处理几张 */
+  }
 }
 
 /** 输入的指纹。改了内容（大小或 mtime 变）就算新输入，会重新处理。 */
@@ -52,6 +90,7 @@ export function inputFingerprint(file, tool) {
 
 /** 读清单；不存在、损坏、结构不对都当成空清单——它只是加速器，不是事实来源。 */
 export function loadManifest(outDir) {
+  migrateLegacyManifest(outDir);
   try {
     const raw = JSON.parse(fs.readFileSync(manifestPath(outDir), "utf8"));
     if (raw && typeof raw === "object" && raw.done && typeof raw.done === "object") return raw;
@@ -69,20 +108,39 @@ export function saveManifest(outDir, data, { now = Date.now() } = {}) {
   // 后写的那个原来会把先写的记录整份覆盖掉，结果两边都以为对方没处理过、重复提交。
   // 合并只能缩小窗口，不能彻底消除竞态（没有文件锁），但足以避免"整份丢失"。
   const merged = { ...data };
+  let raw = null;
   try {
-    const disk = JSON.parse(fs.readFileSync(file, "utf8"));
+    raw = fs.readFileSync(file, "utf8");
+  } catch (err) {
+    // 只有「文件不存在」才是安全覆盖。EBUSY/EPERM/EMFILE 说明对方的清单就在那儿但读不到，
+    // 这时候整份覆盖会把对方 2 秒内的记录抹掉——那正是合并要防的事。宁可抛错让上层
+    // 报「记账失败」（退出码 7、提示重跑会重复扣额度），也不静默丢记录。
+    if (err?.code !== "ENOENT") throw err;
+  }
+  if (raw !== null) {
+    let disk = null;
+    try {
+      disk = JSON.parse(raw);
+    } catch {
+      /* 内容坏了：当成空清单（加速器坏了不该挡住主流程） */
+    }
     if (disk && typeof disk === "object" && disk.done && typeof disk.done === "object") {
       merged.done = { ...disk.done, ...data.done };
-    } else {
-      merged.done = { ...data.done };
     }
-  } catch {
-    merged.done = { ...data.done };
   }
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
     fs.writeFileSync(tmp, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 });
-    fs.renameSync(tmp, file);
+    // Windows 上另一个进程正开着目标文件时 rename 会失败，重试几次再放弃
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        fs.renameSync(tmp, file);
+        break;
+      } catch (err) {
+        if (attempt >= 3) throw err;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      }
+    }
   } finally {
     fs.rmSync(tmp, { force: true });
   }
