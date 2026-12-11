@@ -39,7 +39,7 @@
 | `convert` / `dewatermark` 不扣次数 | 2026-11-29 | 连跑 3 次计数不动（0.22.2）。**`dewatermark` 自 2026-12-02 起站点回 `15028 server is error`，当前不可用**（见 `skill/pwish/SKILL.md` 的故障行）；`convert` 仍正常 |
 | `batch gen` | 2026-11-26 | 1 张图 → 1 张成品（nano-banana-pro） |
 | `batch <工具>` | **仅本地假服务验证** | 逐张成败/汇总/并发上限都有用例，**未对线上批量跑过** |
-| `history` / `show` / `task` / `download` / `queue` / `quota` / `whoami` | 2026-12-01 | 只读命令，每轮审查都复检 |
+| `history` / `show` / `task` / `download` / `queue` / `quota` / `whoami` | 2026-12-01 | 只读命令。2026-12-11 复查时本机登录态已过期（站点回 `Gateway Unauthorized (invalid v1 token)`），`quota` / `whoami` 正确退 3；**本轮没有重新登录，所以线上只读命令未做新一轮实测** |
 | `gen`（一句话生图） | **2026-11-25**（早期） | 早期跑通；之后未再复测 |
 | `suite` / `detail` | **无成功样本** | 见上表，免费账号必失败 |
 
