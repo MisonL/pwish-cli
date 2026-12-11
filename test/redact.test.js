@@ -19,7 +19,8 @@ test("签名下载地址里的凭据参数要打码，其余部分保留", () =>
 });
 
 test("Bearer / Basic 整段替换，普通文本不动", () => {
-  assert.equal(scrubText("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abc.def"), "Authorization: Bearer ***");
+    // 占位符必须不像真凭据：之前这里用了 JWT 形状的字符串，被 GitGuardian 判成 Bearer Token
+  assert.equal(scrubText("Authorization: Bearer fake-test-placeholder-not-a-real-token"), "Authorization: Bearer ***");
   assert.equal(scrubText("头 OSS STS.abc:Zm9v"), "头 OSS ***");
   // 复评指出的误伤：这些话不是凭据，别打码
   assert.equal(scrubText("OSS AccessKeyId 无效"), "OSS AccessKeyId 无效");

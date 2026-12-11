@@ -82,6 +82,10 @@
 
 仓库内务（不进 npm 包，不影响用户）：
 
+- 测试 fixture 不再用 JWT 形状的字符串（`Bearer eyJhbGciOiJIUzI1NiJ9.abc.def`）：
+  GitGuardian 2026-12-11 把它判成 Bearer Token 并告警。它只是 base64 的标准 JWT 头
+  加 `.abc.def`，没有熵、不是真凭据；已换成 `fake-test-placeholder-not-a-real-token`，
+  并在 `.gitguardian.yaml` 里按值精确忽略（不开 paths-ignore，避免掩盖真问题）
 - 测试用完的临时目录不再堆在系统临时目录里：`test/setup.js` 把 `TMPDIR` 指到本次运行的一个目录，
   子进程跟着继承，退出时整棵删掉。本机 9 天堆了 1310 个（88 KB），积少成多
 - `docs/limits.md` 补上增量记账落盘的实测开销（200/1000/5000 条分别 11.5/20.8/92 ms，
