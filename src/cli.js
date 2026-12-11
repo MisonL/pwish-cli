@@ -1113,8 +1113,6 @@ async function cmdBatch(args) {
     }
   };
 
-  // 中断时同步落盘：信号处理里没有机会再走 await
-  setInterruptHook(() => persist(true));
   let alreadyDone = [];
   const batchKeys = new Map();
   for (const f of inputs) {
@@ -1250,6 +1248,10 @@ async function cmdBatch(args) {
     }
   };
 
+  // 中断时同步落盘：信号处理里没有机会再走 await。
+  // 必须放在所有早退之后注册：全跳过、--dry-run、额度预检抛错这些路径直接 return，
+  // 提前注册会留下一个没人摘的钩子（同进程多次调用时会把上一条命令的清单再刷一遍）。
+  setInterruptHook(() => persist(true));
   await Promise.all(Array.from({ length: Math.min(concurrency, inputs.length) }, worker));
 
   const done = results.filter(Boolean);
@@ -1298,12 +1300,13 @@ async function cmdBatch(args) {
     say(`${yellow}! ${downloadsFailed.length} 张下载失败（额度已消耗），可用下面的 URL 手动重取：${reset}`);
     for (const f of downloadsFailed.slice(0, 10)) say(`  ${f.url} ${dim}(${f.error})${reset}`);
   }
-  if (failed || skipped) return 1;
-  if (partial || downloadsFailed.length) return 7;
+  // 这句必须在退出判断之前：有失败或部分成功时也要能看见「重跑会重复扣额度」
   if (ledgerLost) {
     say(`${yellow}! 处理清单没写进去（本批结果不受影响）——下次 --skip-existing 认不出这些文件，会重复提交、重复扣额度${reset}`);
-    return 7;
   }
+  if (failed || skipped) return 1;
+  if (partial || downloadsFailed.length) return 7;
+  if (ledgerLost) return 7;
   return 0;
 }
 
@@ -1482,7 +1485,7 @@ async function cmdGenBatch(args) {
       }
     }
   };
-  setInterruptHook(() => persistGen(true));
+
   let genAlready = [];
   const genKeys = new Map();
   for (const f of inputs) {
@@ -1633,6 +1636,8 @@ async function cmdGenBatch(args) {
       }
     }
   };
+  // 同 cmdBatch：放在早退之后注册，避免留下没人摘的钩子
+  setInterruptHook(() => persistGen(true));
   await Promise.all(Array.from({ length: Math.min(concurrency, workInputs.length) }, worker));
 
   const done = results.filter(Boolean);
@@ -1676,12 +1681,13 @@ async function cmdGenBatch(args) {
     for (const f of downloadsFailed.slice(0, 10)) say(`  ${f.url} ${dim}(${f.error})${reset}`);
   }
   if (failed || skipped) return 1;
-  // partial（部分张失败）与整批下载失败一样，都是「部分成功」→ 7
-  if (partial || downloadsFailed.length) return 7;
+  // 这句必须在退出判断之前：有失败或部分成功时也要能看见「重跑会重复扣额度」
   if (genLedgerLost) {
     say(`${yellow}! 处理清单没写进去（本批结果不受影响）——下次 --skip-existing 认不出这些图，会重复提交、重复扣额度${reset}`);
-    return 7;
   }
+  // partial（部分张失败）与整批下载失败一样，都是「部分成功」→ 7
+  if (partial || downloadsFailed.length) return 7;
+  if (genLedgerLost) return 7;
   return 0;
 }
 

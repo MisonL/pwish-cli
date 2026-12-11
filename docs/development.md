@@ -3,7 +3,7 @@
 ```bash
 npm run verify   # = check + format:check + test + pack:size（与 CI 四步一致）
 npm run check    # 自检：语法 / 未使用 import / 硬编码凭证 / 输出层规范
-npm test         # node --test，436 个用例
+npm test         # node --test，437 个用例
 npm run test:watch
 ```
 

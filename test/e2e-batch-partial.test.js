@@ -7,6 +7,7 @@ import { main } from "../src/cli.js";
 import { UserError } from "../src/config.js";
 import { setSink } from "../src/output.js";
 import { resetFetch, setFetch } from "../src/net.js";
+import { runInterruptHook, setInterruptHook } from "../src/interrupt.js";
 
 /**
  * 「部分成功」在批量工具路径上的退出码。
@@ -148,15 +149,79 @@ test("处理清单写不进去时退出码 7：下次 --skip-existing 会重复�
   });
 
   let out = "";
-  setSink((c) => {
-    out += c;
-  });
   const saved = { token: process.env.PWISH_TOKEN, base: process.env.PWISH_API_BASE };
   process.env.PWISH_TOKEN = "v2,10000001,482,0123456789abcdef0123456789abcdef";
   process.env.PWISH_API_BASE = "http://127.0.0.1:1/api";
+  t.after(() => {
+    if (saved.token === undefined) delete process.env.PWISH_TOKEN;
+    else process.env.PWISH_TOKEN = saved.token;
+    if (saved.base === undefined) delete process.env.PWISH_API_BASE;
+    else process.env.PWISH_API_BASE = saved.base;
+  });
+
   let code;
+  setSink((c) => {
+    out += c;
+  });
   try {
     code = (await main(["batch", "cutout", photos, "-o", outDir, "--json"])) ?? 0;
+  } finally {
+    setSink(null);
+  }
+
+  const payload = JSON.parse(out);
+  assert.equal(payload.ok, 1, "图片本身应该处理成功");
+  assert.equal(payload.ledgerWriteFailed, true, "JSON 里要标出记账失败");
+  assert.equal(code, 7, `记账失败必须退 7，不能是 0（实际 ${code}）`);
+
+  // 文本模式：这句提示必须在退出判断之前打，否则「有失败/部分成功」时永远看不见
+  const outDir2 = path.join(dir, "out2");
+  out = "";
+  let textCode;
+  setSink((c) => {
+    out += c;
+  });
+  try {
+    textCode = (await main(["batch", "cutout", photos, "-o", outDir2])) ?? 0;
+  } finally {
+    setSink(null);
+  }
+  assert.equal(textCode, 7, `文本模式记账失败也要退 7，实际 ${textCode}`);
+  assert.match(out, /处理清单没写进去/, `要让用户知道重跑会重复扣额度：${out}`);
+});
+
+test("--dry-run 早退时不留中断钩子（同进程多次调用不会刷上一条的清单）", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-dryhook-"));
+  const photos = path.join(dir, "photos");
+  fs.mkdirSync(photos);
+  fs.writeFileSync(path.join(photos, "a.png"), PNG);
+  t.after(() => {
+    resetFetch();
+    setInterruptHook(null);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  setFetch(async (url) => {
+    const u = String(url);
+    if (u.includes("vips/all-free-counts")) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ status: 200, data: { vip: "0", cutout_num: "50" } }) };
+    }
+    throw new Error(`dry-run 不该打创建接口：${u}`);
+  });
+
+  const { main } = await import("../src/cli.js");
+  setSink({ out: () => {}, err: () => {} });
+  const saved = { token: process.env.PWISH_TOKEN, base: process.env.PWISH_API_BASE };
+  process.env.PWISH_TOKEN = "v2,10000001,482,0123456789abcdef0123456789abcdef";
+  process.env.PWISH_API_BASE = "http://127.0.0.1:1/api";
+
+  // 先装一个「自己的」钩子：main 若在早退前注册了自己的钩子并留下，就会把它顶掉
+  let mine = 0;
+  setInterruptHook(() => {
+    mine += 1;
+  });
+  try {
+    await main(["batch", "cutout", photos, "--dry-run", "-o", path.join(dir, "out")]);
   } finally {
     setSink(null);
     if (saved.token === undefined) delete process.env.PWISH_TOKEN;
@@ -164,9 +229,6 @@ test("处理清单写不进去时退出码 7：下次 --skip-existing 会重复�
     if (saved.base === undefined) delete process.env.PWISH_API_BASE;
     else process.env.PWISH_API_BASE = saved.base;
   }
-
-  const payload = JSON.parse(out);
-  assert.equal(payload.ok, 1, "图片本身应该处理成功");
-  assert.equal(payload.ledgerWriteFailed, true, "JSON 里要标出记账失败");
-  assert.equal(code, 7, `记账失败必须退 7，不能是 0（实际 ${code}）`);
+  runInterruptHook();
+  assert.equal(mine, 1, "早退路径不能留下 main 自己的钩子");
 });
