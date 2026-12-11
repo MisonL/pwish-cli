@@ -155,3 +155,57 @@ test("worker 抛错时中断钩子要被摘掉（单槽钩子不能残留）", a
   assert.equal(hasInterruptHook(), false, "异常路径不能留下钩子");
   runInterruptHook(); // 没有钩子时调用必须安全（不能被上一条命令的回调影响）
 });
+
+test("收尾落盘时报错（persist 内部 log 抛）也要摘钩子", async (t) => {
+  // 上一轮的 catch 只包住 Promise.all，收尾的 persist(true) 在 try 之外：
+  // 它内部 catch 里的 log 一旦抛（sink 异常），清理就被跳过。现在收尾也进 try、清理走 finally。
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pw-finalthrow-"));
+  const photos = path.join(root, "in");
+  fs.mkdirSync(photos);
+  fs.writeFileSync(path.join(photos, "a.png"), PNG);
+  const restore = breakManifests(); // 让 persist 内部走 catch → log(...) → 抛
+  t.after(() => {
+    resetFetch();
+    restore();
+    setInterruptHook(null);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const ok = (obj) => ({ ok: true, status: 200, text: async () => JSON.stringify(obj) });
+  setFetch(async (url, init = {}) => {
+    const u = String(url);
+    const method = init.method || "GET";
+    const p = new URL(u).pathname;
+    if (u.includes("vips/all-free-counts")) return ok({ status: 200, data: { vip: "0", cutout_num: "50" } });
+    if (u.includes("authorizations/oss")) {
+      return ok({
+        status: 200,
+        data: {
+          bucket: "picwishsz",
+          endpoint: "oss-cn-shenzhen.aliyuncs.com",
+          objects: { "a.png": "pub/a.png" },
+          credential: { access_key_id: "i", access_key_secret: "s", security_token: "t" },
+        },
+      });
+    }
+    if (u.startsWith(OSS) && method === "PUT") return ok({ data: { resource_id: "rid" } });
+    if (u.startsWith(OSS) && method === "GET") return { ok: true, status: 200, arrayBuffer: async () => bytes(PNG) };
+    if (p.endsWith("/tasks/login/segmentation") && method === "POST") return ok({ status: 200, data: { task_id: "t-1" } });
+    if (p.includes("/tasks/login/segmentation/")) {
+      return ok({ status: 200, data: { state: 1, progress: 100, answer: [{ file: `${OSS}/a.png` }] } });
+    }
+    return ok({ status: 200, data: {} });
+  });
+
+  useEnv(t);
+  // 数一下 say/log 被调用几次：让「清单写入失败」那句警告抛错
+  let calls = 0;
+  setSink(() => {
+    calls += 1;
+    if (calls > 1) throw new Error("sink boom at persist");
+  });
+  await assert.rejects(() => main(["batch", "cutout", photos, "-o", path.join(root, "out")]));
+  setSink(null);
+
+  assert.equal(hasInterruptHook(), false, "收尾落盘抛错也要摘钩子");
+});

@@ -1254,19 +1254,18 @@ async function cmdBatch(args) {
   setInterruptHook(() => persist(true));
   try {
     await Promise.all(Array.from({ length: Math.min(concurrency, inputs.length) }, worker));
-  } catch (err) {
-    // worker 里已经 try/catch 过；能走到这里的是输出层异常（sink 抛错等）。
-    // 钩子是单槽的，不在这儿摘掉，同进程的下一次执行会刷上一条命令的清单。
+    // 收尾强制落盘一次，把最后 2 秒窗口里的记录补上。
+    // 放进 try 里：persist 内部 catch 里的 log 也可能抛（sink 异常），
+    // 那时也必须走 finally 把钩子摘掉。
+    persist(true);
+  } finally {
+    // 钩子是单槽的：异常路径不摘，同进程的下一次执行会刷上一条命令的清单
     setInterruptHook(null);
-    throw err;
   }
 
   const done = results.filter(Boolean);
   const { ok, partial, failed, skipped } = summarizeBatch(done, inputs.length);
   const downloadsFailed = done.flatMap((r) => r.downloadsFailed || []);
-  // 收尾强制落盘一次，把最后 2 秒窗口里的记录补上
-  persist(true);
-  setInterruptHook(null);
   // 记账没落成：本次结果不受影响，但下次 `--skip-existing` 认不出这些文件，
   // 会把它们重新提交一遍——额度白扣。用户必须知道，退出码也不能是干净的 0。
   const ledgerLost = persistFailed;
@@ -1647,16 +1646,16 @@ async function cmdGenBatch(args) {
   setInterruptHook(() => persistGen(true));
   try {
     await Promise.all(Array.from({ length: Math.min(concurrency, workInputs.length) }, worker));
-  } catch (err) {
-    setInterruptHook(null); // 同 cmdBatch：单槽钩子，异常路径也要摘
-    throw err;
+    // 收尾强制落盘（同 cmdBatch）：放在 try 里，persistGen 内部的 log 抛错也能走 finally
+    persistGen(true);
+  } finally {
+    // 同 cmdBatch：单槽钩子，异常路径也必须摘
+    setInterruptHook(null);
   }
 
   const done = results.filter(Boolean);
   const { ok, partial, failed, skipped } = summarizeBatch(done, workInputs.length);
   const downloadsFailed = done.flatMap((r) => r.downloadsFailed || []);
-  persistGen(true);
-  setInterruptHook(null);
   // 记账没落成：下次 --skip-existing 认不出这些图，会重新提交、重复扣额度
   const genLedgerLost = genPersistFailed;
   if (args.flags.json) {
