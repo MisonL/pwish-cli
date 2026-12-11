@@ -51,7 +51,9 @@ pwish login
 - `Content-Security-Policy` 禁止外部脚本、外连、iframe 与表单提交，登录态没有外发通道；
 - 授权码一次性、60 秒过期；`token` 走 POST body，登录完成后再以 `Authorization` 头发请求；
 - 密码只在一次请求里透传给官方接口，不落盘；
-- 凭证存 `~/.config/pwish/config.json`，目录 `0700`、文件 `0600`（先写临时文件再 rename，避免 0644 窗口期）；
+- 凭证存 `~/.config/pwish/config.json`，目录 `0700`、文件 `0600`（先写临时文件再 rename，避免 0644 窗口期；
+  `mkdir` 的 mode 只在创建时生效，所以每次写入前会 best effort 再 `chmod 0700`——历史上被别的工具
+  建成 0777 的目录也会被纠正，`PWISH_CONFIG_DIR` 指到共享目录时同样会收紧）；
 - 结果地址只允许 `*.aliyuncs.com` / `*.aoscdn.com` / `*.picwish.cn` 的 https 链接，
   上传授权域名必须是阿里云 OSS，避免服务端返回的地址把请求带到别处。
 
@@ -64,6 +66,6 @@ pwish login
 | `PWISH_API_BASE` | 覆盖接口域名（默认 `https://aw.aoscdn.com/app/picwish`）；必须是 https，仅本机回环可用 http |
 | `PWISH_PASSPORT_BASE` | 覆盖账号登录接口域名 |
 | `PWISH_CONFIG_DIR` | 覆盖配置目录 |
-| `PWISH_DEBUG` | 出错时打印原始响应/堆栈 |
+| `PWISH_DEBUG` | 出错时打印响应体/堆栈；**已过脱敏**（`credential`/`token`/`signature` 等字段与 `Signature=`、`Bearer …` 这类值会替换成 `***`） |
 | `PWISH_QUIET` | 等价于 `--quiet`：只输出结果行 |
 | `NO_COLOR` / `FORCE_COLOR` | `NO_COLOR=1` 关颜色（管道里默认也不出转义码）；`FORCE_COLOR=1` 强制彩色 |

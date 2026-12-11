@@ -28,7 +28,7 @@
 | `translate`（图片翻译） | 2026-11-27 | 版式保留、文字替换成功（0.13.x） |
 | `wrinkle` / `mannequin` / `flatlay` | 2026-11-27 | 分别出图，额度 4→3 / 2→0 / 2→1（0.15.0） |
 | `expand`（扩图） | 2026-11-29 | 198 KB 正常落盘。**2026-12-02 复测改为走算粒**（`15546 use count exceed`），免费账号已无法使用 |
-| `convert` / `dewatermark` 不扣次数 | 2026-11-29 | 连跑 3 次计数不动（0.22.2） |
+| `convert` / `dewatermark` 不扣次数 | 2026-11-29 | 连跑 3 次计数不动（0.22.2）。**`dewatermark` 自 2026-12-02 起站点回 `15028 server is error`，当前不可用**（见 `skill/pwish/SKILL.md` 的故障行）；`convert` 仍正常 |
 | `batch gen` | 2026-11-26 | 1 张图 → 1 张成品（nano-banana-pro） |
 | `batch <工具>` | **仅本地假服务验证** | 逐张成败/汇总/并发上限都有用例，**未对线上批量跑过** |
 | `history` / `show` / `task` / `download` / `queue` / `quota` / `whoami` | 2026-12-01 | 只读命令，每轮审查都复检 |
