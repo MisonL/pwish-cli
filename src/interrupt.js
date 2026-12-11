@@ -11,6 +11,15 @@ export function setInterruptHook(fn) {
   hook = typeof fn === "function" ? fn : null;
 }
 
+/**
+ * 当前有没有注册钩子。
+ * 只给测试用：命令走异常/早退路径时必须把单槽钩子摘干净，否则同进程的下一次执行
+ * 会拿上一条命令的清单去刷盘。没有这个探查器，测试只能靠副作用间接猜。
+ */
+export function hasInterruptHook() {
+  return typeof hook === "function";
+}
+
 /** 调用注册的回调；任何异常都吞掉——中断路径本身不该因为落盘失败而变差。 */
 export function runInterruptHook() {
   if (!hook) return;

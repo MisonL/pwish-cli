@@ -1252,7 +1252,14 @@ async function cmdBatch(args) {
   // 必须放在所有早退之后注册：全跳过、--dry-run、额度预检抛错这些路径直接 return，
   // 提前注册会留下一个没人摘的钩子（同进程多次调用时会把上一条命令的清单再刷一遍）。
   setInterruptHook(() => persist(true));
-  await Promise.all(Array.from({ length: Math.min(concurrency, inputs.length) }, worker));
+  try {
+    await Promise.all(Array.from({ length: Math.min(concurrency, inputs.length) }, worker));
+  } catch (err) {
+    // worker 里已经 try/catch 过；能走到这里的是输出层异常（sink 抛错等）。
+    // 钩子是单槽的，不在这儿摘掉，同进程的下一次执行会刷上一条命令的清单。
+    setInterruptHook(null);
+    throw err;
+  }
 
   const done = results.filter(Boolean);
   const { ok, partial, failed, skipped } = summarizeBatch(done, inputs.length);
@@ -1638,7 +1645,12 @@ async function cmdGenBatch(args) {
   };
   // 同 cmdBatch：放在早退之后注册，避免留下没人摘的钩子
   setInterruptHook(() => persistGen(true));
-  await Promise.all(Array.from({ length: Math.min(concurrency, workInputs.length) }, worker));
+  try {
+    await Promise.all(Array.from({ length: Math.min(concurrency, workInputs.length) }, worker));
+  } catch (err) {
+    setInterruptHook(null); // 同 cmdBatch：单槽钩子，异常路径也要摘
+    throw err;
+  }
 
   const done = results.filter(Boolean);
   const { ok, partial, failed, skipped } = summarizeBatch(done, workInputs.length);
@@ -1680,11 +1692,11 @@ async function cmdGenBatch(args) {
     say(`${yellow}! ${downloadsFailed.length} 张下载失败（额度已消耗），可用下面的 URL 手动重取：${reset}`);
     for (const f of downloadsFailed.slice(0, 10)) say(`  ${f.url} ${dim}(${f.error})${reset}`);
   }
-  if (failed || skipped) return 1;
-  // 这句必须在退出判断之前：有失败或部分成功时也要能看见「重跑会重复扣额度」
+  // 这句必须在所有退出判断之前：有失败或部分成功时也要能看见「重跑会重复扣额度」
   if (genLedgerLost) {
     say(`${yellow}! 处理清单没写进去（本批结果不受影响）——下次 --skip-existing 认不出这些图，会重复提交、重复扣额度${reset}`);
   }
+  if (failed || skipped) return 1;
   // partial（部分张失败）与整批下载失败一样，都是「部分成功」→ 7
   if (partial || downloadsFailed.length) return 7;
   if (genLedgerLost) return 7;
