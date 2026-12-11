@@ -41,7 +41,7 @@ OAuth 形态的一次性授权码、同源/Host 防护、跨进程原子落盘�
 | `src/cli.js` | 命令路由与业务编排 |
 | `scripts/check.js` | 零依赖静态自检 |
 | `scripts/format-check.js` | 行宽、缩进、行尾、末尾换行（含 `docs/` 与 `AGENTS.md`） |
-| `scripts/pack-size.js` | 包体积上限守卫 |
+| `scripts/pack-size.js` | 包体积上限守卫 + README「包约 N kB」一致性 |
 | `test/setup.js` | 测试隔离：切配置目录、清 `PWISH_TOKEN` |
 | `test/` | 单元与 CLI 冒烟测试 |
 

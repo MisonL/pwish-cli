@@ -27,7 +27,7 @@ npm run verify   # = check + format:check + test + pack:size，与 CI 四步一�
 - `scripts/check.js` 静态自检：语法、未使用 import、硬编码凭证、输出层规范
 - `scripts/check-version.js`：CHANGELOG 有当前版本的非空段落、README 的测试数不是瞎写的、`engines.node` 下界够用
 - `scripts/format-check.js`：行宽 140（中文按 2 列）、无 tab、LF、末尾换行
-- `scripts/pack-size.js`：包体积上限 300 kB
+- `scripts/pack-size.js`：包体积上限 300 kB，并核对 README 的「包约 N kB」与实测一致
 
 测试有一条硬规矩：**测试隔离**。`test/setup.js` 会通过 `--import` 把 `PWISH_CONFIG_DIR` 指到
 临时目录并清掉 `PWISH_TOKEN`，所以本地跑等于 CI 跑。**不要绕过它**——过去有用例靠开发机的真实

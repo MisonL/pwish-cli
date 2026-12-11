@@ -3,8 +3,13 @@
  * 发布包体积守卫：截图等大文件应该留在仓库里，而不是塞进 npm 包。
  * 超过阈值直接失败，避免以后又把二进制资源加回 files。
  */
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { npmCommand } from "../src/upgrade.js";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const LIMIT_KB = Number(process.env.PWISH_PACK_LIMIT_KB || 300);
 
@@ -62,4 +67,18 @@ if (kb > LIMIT_KB) {
   console.error(`✗ 包体积 ${kb} kB 超过上限 ${LIMIT_KB} kB，检查 files 是否混入了大文件`);
   process.exit(1);
 }
-console.log(`✓ 包体积 ${kb} kB（上限 ${LIMIT_KB} kB）`);
+// README 里那句「包约 N kB」必须和实测一致。
+// 以前只能靠发完之后再补一个 docs 版本追这个数字（0.34.35/36 就这么绕了一圈），
+// 现在让门禁自己盯住：数字对不上，verify 直接红。
+const README = path.join(ROOT, "README.md");
+const readme = fs.existsSync(README) ? fs.readFileSync(README, "utf8") : null;
+const claim = readme && readme.match(/包约\s*(\d+)\s*kB/);
+if (!claim) {
+  console.error("✗ README 里找不到「包约 N kB」：包体积守卫失去了作用点");
+  process.exit(1);
+}
+if (Number(claim[1]) !== kb) {
+  console.error(`✗ README 写「包约 ${claim[1]} kB」，实测 ${kb} kB：改 README 再发布`);
+  process.exit(1);
+}
+console.log(`✓ 包体积 ${kb} kB（上限 ${LIMIT_KB} kB，README 数字一致）`);

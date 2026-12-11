@@ -216,6 +216,9 @@
 被截断退出 3。把处理器改回 `exit(0)` 用例立刻变红。
 
 ## [Unreleased]
+- `scripts/pack-size.js` 现在同时核对 README 的「包约 N kB」与实测值：以前这个数字总是发布后才被发现差一位
+  （0.34.35/36 就是为此补发的 docs 版本），现在对不上 `npm run verify` 直接红。改的是 `scripts/`，不随包发布，故不升版本号
+
 
 ### Changed
 
