@@ -5,6 +5,16 @@
 
 更早的版本（0.1.0 – 0.23.2）在 [CHANGELOG-archive.md](./CHANGELOG-archive.md)，保留完整历史但不进 npm 包（当前版本记录已占包体积的一半以上）。
 
+## [0.34.35] - 2026-12-11
+
+0.34.34 的 Windows CI 红了：清单键在 Windows 上算不准。
+
+### Fixed
+
+- **Windows 上 `realpathSync` 返回 8.3 短名**（`RUNNER~1`）：同一个目录经符号链接与直接路径
+  算出的键不同，`--skip-existing` 又分裂了。改用 `realpathSync.native`（展开成长名），
+  并在 Windows 上把键统一小写——路径大小写不敏感，`C:\A` 与 `c:\a` 必须算同一个键
+
 ## [0.34.34] - 2026-12-11
 
 循环评审第 5 轮复评：0.34.33 的两个修法自身引入了新边，一并收掉。

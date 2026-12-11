@@ -47,22 +47,39 @@ export function manifestsDir() {
  * 同一个 `-o` 在批量开始前与开始后算出的键不同。这里只解析**存在的最长前缀**：
  * `/tmp/x/out` 里 `/tmp` 解析成 `/private/tmp`，`x/out` 原样保留，目录建不建都不影响键。
  */
+/** Windows 上 `realpathSync` 可能返回 8.3 短名（`RUNNER~1`），native 版本才会展开成长名。 */
+function realpathOf(p) {
+  try {
+    return typeof fs.realpathSync.native === "function" ? fs.realpathSync.native(p) : fs.realpathSync(p);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 解析成可比较的规范路径：最长存在前缀用 native realpath，剩余组件原样拼回；
+ * Windows 再统一小写（路径大小写不敏感，`C:\A` 与 `c:\a` 必须算同一个键）。
+ */
+function canonicalPath(outDir) {
+  const resolved = path.resolve(outDir);
+  const rest = [];
+  let cur = resolved;
+  for (;;) {
+    const real = realpathOf(cur);
+    if (real !== null) {
+      const joined = rest.length ? path.join(real, ...rest) : real;
+      return process.platform === "win32" ? joined.toLowerCase() : joined;
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+    rest.unshift(path.basename(cur));
+    cur = parent;
+  }
+}
+
 function manifestKey(outDir) {
   const resolved = path.resolve(outDir);
-  const parts = resolved.split(path.sep);
-  let prefix = path.sep;
-  let i = 1; // parts[0] 在绝对路径下是空串
-  for (; i < parts.length; i += 1) {
-    const candidate = path.join(prefix, parts[i]);
-    try {
-      if (fs.realpathSync(candidate) !== candidate) prefix = fs.realpathSync(candidate);
-      else prefix = candidate;
-    } catch {
-      break; // 遇到第一个不存在的组件就停，后面的按字面拼
-    }
-  }
-  const rest = parts.slice(i).join(path.sep);
-  const real = rest ? path.join(prefix, rest) : prefix;
+  const real = canonicalPath(resolved);
   const legacy = createHash("sha256").update(resolved).digest("hex").slice(0, 16);
   const key = createHash("sha256").update(real).digest("hex").slice(0, 16);
   return { key, legacy, moved: key !== legacy };
