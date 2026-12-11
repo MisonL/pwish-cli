@@ -40,7 +40,7 @@ pwish suite -i ./mug.jpg --selling "白瓷马克杯 350ml" --scenes main,selling
 | **批量处理** | 对目录里的图片批量跑同一工具或批量生图，逐张报告成败 |
 | **成本预估** | `--dry-run` 只报告计划与预计消耗，不上传、不建任务、不扣额度 |
 | **结果管理** | 任务查询、历史会话、队列状态、过期链接重下 |
-| **零依赖** | 只用 Node 内置模块，运行时依赖 0 个；包约 170 kB（上限 300 kB，`npm run pack:size` 实测） |
+| **零依赖** | 只用 Node 内置模块，运行时依赖 0 个；包约 171 kB（上限 300 kB，`npm run pack:size` 实测） |
 
 ## 安装
 
@@ -78,7 +78,7 @@ pwish history / show / task / download # 历史与重下
 | 3 | 未登录 / 登录态失效（`PWISH_TOKEN` 无效） |
 | 4 | 功能预留未实现（`video` / `shadow` / `collage` / `batch suite`），会说明卡点与替代方案 |
 | 5 | 额度不足：本地预检没过（`QUOTA_EXCEEDED`）或服务端回算粒/次数不足（`CREDIT_NOT_ENOUGH`、`DAILY_LIMIT_EXCEEDED`）。改参数重试没用，换模型、等次日或升级会员 |
-| 7 | 部分成功：`gen` 部分张失败；结果已生成但下载失败（打印 URL，`--json` 带 `downloadsFailed`）；`batch` 某项**部分成功**（`--json` 的 `partial`）；`suite`/`detail` 有场景没出图（`--json` 带 `missingScenes`）；`history --all` 翻页中断但已取到的条目已保留 |
+| 7 | 部分成功：`gen` 部分张失败；处理清单写入失败（图片成功但下次重跑会重复扣额度）；结果已生成但下载失败（打印 URL，`--json` 带 `downloadsFailed`）；`batch` 某项**部分成功**（`--json` 的 `partial`）；`suite`/`detail` 有场景没出图（`--json` 带 `missingScenes`）；`history --all` 翻页中断但已取到的条目已保留 |
 | 130 | 被 Ctrl-C 中断。已建任务会列在 stderr；`--json` 下 stdout 输出 `{"error":{"code":"INTERRUPTED","taskIds":[…]}}` |
 | 143 | 被 SIGTERM 终止（容器、CI、`timeout` 命令常用）。处理方式同 130，只是退出码按惯例分开 |
 

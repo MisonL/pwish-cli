@@ -132,7 +132,8 @@ test("gen 任务失败时退出码非 0，且错误信息可见", async (t) => {
   t.after(() => api.close());
 
   const res = await runCLI(["gen", "测试", "--no-download"], { PWISH_API_BASE: api.url });
-  assert.notEqual(res.code, 0);
+  // 单张 gen 全失败是任务层面失败 → 1（不是部分成功 7：一张都没成）
+  assert.equal(res.code, 1, `任务全失败应退 1，实际 ${res.code}`);
   assert.match(`${res.stdout}${res.stderr}`, /生成失败|无图片返回|失败/);
 });
 

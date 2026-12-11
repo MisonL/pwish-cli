@@ -1258,6 +1258,9 @@ async function cmdBatch(args) {
   // 收尾强制落盘一次，把最后 2 秒窗口里的记录补上
   persist(true);
   setInterruptHook(null);
+  // 记账没落成：本次结果不受影响，但下次 `--skip-existing` 认不出这些文件，
+  // 会把它们重新提交一遍——额度白扣。用户必须知道，退出码也不能是干净的 0。
+  const ledgerLost = persistFailed;
 
   if (args.flags.json) {
     json({
@@ -1271,9 +1274,10 @@ async function cmdBatch(args) {
       downloadsFailed,
       results: done,
       quota: await quotaDelta(client, { kind: "tool", key: name, before: quota }),
+      ...(ledgerLost ? { ledgerWriteFailed: true } : {}),
     });
     if (failed || skipped) return 1;
-    return partial || downloadsFailed.length ? 7 : 0;
+    return partial || downloadsFailed.length || ledgerLost ? 7 : 0;
   }
 
   clearProgress();
@@ -1296,6 +1300,10 @@ async function cmdBatch(args) {
   }
   if (failed || skipped) return 1;
   if (partial || downloadsFailed.length) return 7;
+  if (ledgerLost) {
+    say(`${yellow}! 处理清单没写进去（本批结果不受影响）——下次 --skip-existing 认不出这些文件，会重复提交、重复扣额度${reset}`);
+    return 7;
+  }
   return 0;
 }
 
@@ -1455,6 +1463,26 @@ async function cmdGenBatch(args) {
   // 同 batch：总是读、成功后总是记账，只有带 --skip-existing 才真的跳过
   const genManifest = loadManifest(outDir);
   let genRecorded = 0;
+  let genPersistFailed = false;
+  let genLastPersist = 0;
+  // 与 cmdBatch 同款：每成功一张就记账（2 秒节流），Ctrl-C 时强制落盘。
+  // 少这一步，中断后已下载的图没有记录，重跑 --skip-existing 会重新提交、二次扣额度。
+  const persistGen = (force = false) => {
+    if (genRecorded === 0) return;
+    const t = Date.now();
+    if (!force && t - genLastPersist < 2000) return;
+    genLastPersist = t;
+    try {
+      saveManifest(outDir, genManifest);
+      genPersistFailed = false;
+    } catch (err) {
+      if (!genPersistFailed) {
+        genPersistFailed = true;
+        log(`${yellow}! 处理清单写入失败（本批结果不受影响）：${err.message}${reset}`);
+      }
+    }
+  };
+  setInterruptHook(() => persistGen(true));
   let genAlready = [];
   const genKeys = new Map();
   for (const f of inputs) {
@@ -1565,6 +1593,7 @@ async function cmdGenBatch(args) {
           if (key) {
             recordDone(genManifest, key, { tool: `gen:${model.key}`, file: image });
             genRecorded += 1;
+            persistGen();
           }
         }
         results[index] = {
@@ -1609,13 +1638,10 @@ async function cmdGenBatch(args) {
   const done = results.filter(Boolean);
   const { ok, partial, failed, skipped } = summarizeBatch(done, workInputs.length);
   const downloadsFailed = done.flatMap((r) => r.downloadsFailed || []);
-  if (genRecorded > 0) {
-    try {
-      saveManifest(outDir, genManifest);
-    } catch (err) {
-      log(`${yellow}! 处理清单写入失败（不影响本次结果）：${err.message}${reset}`);
-    }
-  }
+  persistGen(true);
+  setInterruptHook(null);
+  // 记账没落成：下次 --skip-existing 认不出这些图，会重新提交、重复扣额度
+  const genLedgerLost = genPersistFailed;
   if (args.flags.json) {
     json({
       tool: "gen",
@@ -1630,9 +1656,10 @@ async function cmdGenBatch(args) {
       downloadsFailed,
       results: done,
       quota: await quotaDelta(client, { kind: "model", key: model.key, before: quota }),
+      ...(genLedgerLost ? { ledgerWriteFailed: true } : {}),
     });
     if (failed || skipped) return 1;
-    return partial || downloadsFailed.length ? 7 : 0;
+    return partial || downloadsFailed.length || genLedgerLost ? 7 : 0;
   }
   say(
     `\n${ok === workInputs.length ? green : yellow}完成 ${ok}/${workInputs.length}${reset}` +
@@ -1651,6 +1678,10 @@ async function cmdGenBatch(args) {
   if (failed || skipped) return 1;
   // partial（部分张失败）与整批下载失败一样，都是「部分成功」→ 7
   if (partial || downloadsFailed.length) return 7;
+  if (genLedgerLost) {
+    say(`${yellow}! 处理清单没写进去（本批结果不受影响）——下次 --skip-existing 认不出这些图，会重复提交、重复扣额度${reset}`);
+    return 7;
+  }
   return 0;
 }
 

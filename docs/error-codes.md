@@ -35,6 +35,9 @@ stderr 列出已建任务 id，`--json` 下 stdout 是
 建单请求（POST）超时或连接中断时，错误里会多一行提示：服务端可能已经建好并扣了额度。
 这不是可以忽略的套话——`--json` 下它同样出现在 `message` 里。
 
+**`batch` 的处理清单写不进去时退 7**：图片本身处理成功，但 `--skip-existing` 下次认不出这些文件，
+重跑会重复提交、重复扣额度。`--json` 里带 `ledgerWriteFailed: true`。
+
 **额度不足是 5，不是 2**：`QUOTA_EXCEEDED`（本地预检）和 `CREDIT_NOT_ENOUGH` /
 `DAILY_LIMIT_EXCEEDED`（服务端算粒/次数不足）都退 5。以前落进「参数错误 2」，
 脚本会去改参数白跑一轮；看到 5 就该换模型、等次日或升级会员，重试原命令没有意义。
