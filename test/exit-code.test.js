@@ -164,3 +164,17 @@ test("--json=true 与 --json 一样输出错误 JSON；-- 之后的 --json 不�
   assert.doesNotMatch(positional.stdout, /^\s*\{/, "位置参数 --json 不该被当成开关");
   assert.ok(bin.length > 0);
 });
+
+test("额度不足退 5（不是参数错误 2）：改参数重试不会变好", async (t) => {
+  // 起因：QUOTA_EXCEEDED 是 UserError，落进了「参数或用法错误 2」——
+  // 脚本看到 2 会去改参数，而真正该做的是换模型/等次日。
+  const { exitCodeForError } = await import("../src/errors.js");
+  const { ApiError } = await import("../src/api.js");
+  const mk = (code) => ({ constructor: { name: "UserError" }, code });
+  assert.equal(exitCodeForError(mk("QUOTA_EXCEEDED")), 5);
+  assert.equal(exitCodeForError(mk("UNKNOWN_FLAG")), 2, "真正的用法错误仍是 2");
+  assert.equal(exitCodeForError(new ApiError("算粒不足", { status: 200, code: "CREDIT_NOT_ENOUGH" })), 5);
+  assert.equal(exitCodeForError(new ApiError("服务端 500", { status: 500, code: "BAD_RESPONSE" })), 1);
+  assert.equal(exitCodeForError(mk("NO_TOKEN")), 3);
+  assert.equal(exitCodeForError(new ApiError("找不到", { code: "NOT_FOUND" })), 1);
+});

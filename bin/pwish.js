@@ -112,6 +112,7 @@ process.on("SIGTERM", () => onSignal(143));
  * 一旦被网关包装进错误体就会原样进 CI 日志。按字段名脱敏，不赌服务端形状。
  */
 const { redactValue: redact, scrubText } = await import("../src/redact.js");
+const { exitCodeForError } = await import("../src/errors.js");
 
 try {
   const code = await main(process.argv.slice(2));
@@ -121,13 +122,12 @@ try {
   if (err instanceof UserError) {
     process.stderr.write(`${red}✗ ${scrubText(err.message)}${reset}\n`);
     if (err.hint) process.stderr.write(`${scrubText(err.hint)}\n`);
-    // 未登录 → 3；「没找到」属于任务层面失败 → 1；其余是参数/用法错误 → 2
-    const TASK_LEVEL = new Set(["NOT_FOUND", "NO_RESULT"]);
-    process.exitCode = err.code === "NO_TOKEN" ? 3 : TASK_LEVEL.has(err.code) ? 1 : 2;
+    // 映射只在 errors.js 里有一份：新增错误码时不用记得来这里补一行
+    process.exitCode = exitCodeForError(err);
   } else if (err instanceof ApiError) {
     process.stderr.write(`${red}✗ ${scrubText(err.message)}${reset}\n`);
     if (process.env.PWISH_DEBUG) process.stderr.write(`${JSON.stringify(redact(err.payload), null, 2)}\n`);
-    process.exitCode = err.code === "UNAUTHORIZED" || err.code === "NO_TOKEN" ? 3 : 1;
+    process.exitCode = exitCodeForError(err);
   } else {
     process.stderr.write(`${red}✗ ${scrubText(err?.message || err)}${reset}\n`);
     // 栈的首行就是 message：非 ApiError 的下载错误会把签名地址带进来

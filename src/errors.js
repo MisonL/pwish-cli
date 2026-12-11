@@ -109,3 +109,25 @@ export const ERROR_CODES = {
 export function describeErrorCode(code) {
   return ERROR_CODES[code] || null;
 }
+
+/**
+ * 错误 → 进程退出码。**唯一实现**：以前 bin/pwish.js 里有两份 inline 映射，
+ * 新增一个错误码忘了改，就会静默落到「参数错误 2」。
+ *
+ * 码表（与 `help.js` 的 EXIT_CODES 对应）：
+ *   0 成功 / 1 任务或接口失败 / 2 参数或用法错误 / 3 未登录或登录态失效
+ *   4 功能预留未实现 / 5 额度不足 / 7 部分成功 / 130 中断 / 143 终止
+ */
+export function exitCodeForError(err) {
+  const code = String(err?.code || "");
+  // 未登录与登录态失效是两回事，但对脚本是同一类处理：先登录
+  if (code === "NO_TOKEN" || code === "UNAUTHORIZED") return 3;
+  // 额度不足不是用法错误：参数没问题，是账号里没有次数/算粒，改参数重试也不会好
+  if (code === "QUOTA_EXCEEDED" || code === "CREDIT_NOT_ENOUGH" || code === "DAILY_LIMIT_EXCEEDED") return 5;
+  // 任务层面失败：找不到、没结果
+  if (code === "NOT_FOUND" || code === "NO_RESULT") return 1;
+  // UserError 默认是参数/用法问题；ApiError 默认是接口失败
+  // 用构造函数名判断，避免为了这一处把两个类互相 import
+  const isApi = err?.constructor?.name === "ApiError";
+  return isApi ? 1 : 2;
+}

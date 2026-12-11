@@ -61,7 +61,7 @@ test("退出码表覆盖文档里承诺的每一个码", () => {
   const codes = Object.keys(helpPayload().exitCodes).map(Number).sort((a, b) => a - b);
   // 130 = Ctrl-C 中断，143 = SIGTERM。下面的新用例做了双向比对，
   // 这里保留是为了让「码集合变了」立刻可见
-  assert.deepEqual(codes, [0, 1, 2, 3, 4, 7, 130, 143]);
+  assert.deepEqual(codes, [0, 1, 2, 3, 4, 5, 7, 130, 143]);
 
   // README 的退出码表也是同一套，别一处改了一处忘
   const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");

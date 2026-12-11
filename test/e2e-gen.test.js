@@ -177,10 +177,10 @@ test("-n 3 时第 2 张创建失败：第 1 张仍然等待并下载（已扣额
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "pw-n-"));
   t.after(() => fs.rmSync(out, { recursive: true, force: true }));
 
-  const res = await runCLI(["gen", "一只杯子", "-n", "3", "-o", out, "--json"], { PWISH_API_BASE: api.url });
+  const res = await runCLI(["gen", "一只杯子", "-n", "3", "-o", out, "--no-download", "--json"], { PWISH_API_BASE: api.url });
 
-  // 第 1 张下载在假服务里必然 404（OSS 域名不在假服务范围）→ 7=部分成功，关键是任务没丢
-  assert.ok([1, 7].includes(res.code), `退出码应为 1 或 7，实际 ${res.code}`);
+  // 要 3 张只建出 1 张：分母必须是「用户要的张数」，否则会退 0，脚本把少图当成功
+  assert.equal(res.code, 7, `只建出 1/3 必须退 7（部分成功），实际 ${res.code}\n${res.stderr}`);
   const payload = JSON.parse(res.stdout);
   assert.equal(payload.taskIds.length, 1, "只成功创建 1 个任务");
   assert.equal(payload.images.length, 1, "已创建的任务必须继续轮询并拿到结果");

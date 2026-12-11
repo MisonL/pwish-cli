@@ -109,9 +109,16 @@ export function parseArgs(argv) {
     }
 
     if (arg.startsWith("-") && arg.length > 1) {
-      const key = canonical(arg.slice(1));
-      if (VALUE_FLAGS.has(key)) {
-        const { value, consumed } = takeValue(key, undefined, idx);
+      // 短选项也要认 `-i=图.jpg`：长选项支持 `=`，短选项不支持只是历史遗留，
+      // 用户照着 `--image=…` 的写法类推就会撞上「未知选项」。
+      const eq = arg.indexOf("=");
+      const rawKey = eq === -1 ? arg.slice(1) : arg.slice(1, eq);
+      const inline = eq === -1 ? undefined : arg.slice(eq + 1);
+      const key = canonical(rawKey.trim());
+      if (inline !== undefined && BOOLEAN_FLAGS.has(key)) {
+        args.flags[key] = toBool(inline);
+      } else if (VALUE_FLAGS.has(key)) {
+        const { value, consumed } = takeValue(key, inline, idx);
         if (key === "image") pushImage(args.flags, value);
         else args.flags[key] = value;
         idx += consumed;

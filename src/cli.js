@@ -1830,7 +1830,9 @@ async function cmdGen(args) {
       downloadsFailed: downloadFailed,
       quota: await quotaDelta(client, { kind: "model", key: model.key, before }),
     });
-    return okCount === results.length && !downloadFailed.length ? 0 : 7;
+    // 分母必须是「用户要的张数」，不是「成功建出来的张数」：-n 3 只建出 2 个时
+    // 用 results.length 当分母会退 0，脚本把少图当成功（文本路径早就是这个判据）
+    return okCount === count && !downloadFailed.length && tasks.length === count ? 0 : 7;
   }
 
   // 分母必须是「用户要的张数」，不是「成功建出来的张数」：
