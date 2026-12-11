@@ -120,7 +120,7 @@ try {
   jsonError(err);
   if (err instanceof UserError) {
     process.stderr.write(`${red}✗ ${scrubText(err.message)}${reset}\n`);
-    if (err.hint) process.stderr.write(`${err.hint}\n`);
+    if (err.hint) process.stderr.write(`${scrubText(err.hint)}\n`);
     // 未登录 → 3；「没找到」属于任务层面失败 → 1；其余是参数/用法错误 → 2
     const TASK_LEVEL = new Set(["NOT_FOUND", "NO_RESULT"]);
     process.exitCode = err.code === "NO_TOKEN" ? 3 : TASK_LEVEL.has(err.code) ? 1 : 2;
@@ -130,7 +130,8 @@ try {
     process.exitCode = err.code === "UNAUTHORIZED" || err.code === "NO_TOKEN" ? 3 : 1;
   } else {
     process.stderr.write(`${red}✗ ${scrubText(err?.message || err)}${reset}\n`);
-    if (process.env.PWISH_DEBUG) process.stderr.write(`${err?.stack}\n`);
+    // 栈的首行就是 message：非 ApiError 的下载错误会把签名地址带进来
+    if (process.env.PWISH_DEBUG) process.stderr.write(`${scrubText(err?.stack)}\n`);
     process.exitCode = 1;
   }
 } finally {

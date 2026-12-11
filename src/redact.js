@@ -16,7 +16,7 @@ const SECRET_KEY = /secret|token|password|authorization|credential|signature|api
 
 /** URL 查询串里这些参数名一律打码（大小写不敏感，兼容 OSS/AWS 各种写法）。 */
 const SECRET_QUERY =
-  /^(signature|ossaccesskeyid|security-token|x-oss-security-token|accesskeyid|access_key_id|token|api[_-]?key|secret|key-pair-id|policy)$/i;
+  /^(signature|ossaccesskeyid|security-token|x-oss-security-token|accesskeyid|access_key_id|token|api[_-]?key|secret)$/i;
 
 /** 文本里出现 `名字=值` 时，替换值。名字部分原样保留，方便定位是哪个参数。 */
 const SECRET_NAMES = "signature|ossaccesskeyid|security-token|x-oss-security-token|access_key_id|accesskeyid";
@@ -27,8 +27,14 @@ const SECRET_ASSIGN = new RegExp(
   "gi",
 );
 
-/** `Bearer xxx` / `Basic xxx` 这类整段替换。 */
-const SECRET_SCHEME = /\b(Bearer|Basic|OSS)\s+[A-Za-z0-9._~+/=:-]{8,}/g;
+/**
+ * 整段替换的凭据形状。
+ * - `Bearer xxx` / `Basic xxx`：后面跟的就是令牌
+ * - `OSS <accessKeyId>:<signature>`：**必须带冒号**才算，否则「OSS AccessKeyId 无效」
+ *   这类正常文案会被打码（复评指出）
+ */
+const SECRET_SCHEME =
+  /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=:-]{8,}|\bOSS\s+[A-Za-z0-9._~+/=-]{4,}:[A-Za-z0-9._~+/=:-]{4,}/g;
 
 const MASK = "***";
 
@@ -36,7 +42,7 @@ const MASK = "***";
 export function scrubText(input) {
   if (typeof input !== "string" || input === "") return input;
   let out = input
-    .replace(SECRET_SCHEME, (_m, scheme) => `${scheme} ${MASK}`)
+    .replace(SECRET_SCHEME, (m, scheme) => (scheme ? `${scheme} ${MASK}` : `OSS ${MASK}`))
     .replace(SECRET_ASSIGN, (_m, prefix) => `${prefix}${MASK}`);
   // 查询串里的签名参数：`?a=1&Signature=xxx&b=2` —— 上面的 SECRET_ASSIGN 已经把值吃了，
   // 这里再兜一层 base64/百分号编码的情况（值里可能带 & 以外的转义字符）

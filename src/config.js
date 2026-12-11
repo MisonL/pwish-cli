@@ -148,7 +148,6 @@ export function writeCachedUser(user) {
   tightenPerms(CONFIG_DIR, 0o700);
   // 和 saveConfig 一样走「临时文件 + rename」：直接覆盖写时，进程被 Ctrl-C
   // 或磁盘满会留下半截 JSON。读侧虽然会兜住（返回 null），但缓存就白丢了
-  tightenPerms(CONFIG_DIR, 0o700);
   const file = path.join(CONFIG_DIR, "user.json");
   // 随机名 + wx：固定 `${pid}.tmp` 是可预测的，目录一旦可写就能预置软链把写入引到别处
   const tmp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;

@@ -21,6 +21,10 @@ test("签名下载地址里的凭据参数要打码，其余部分保留", () =>
 test("Bearer / Basic 整段替换，普通文本不动", () => {
   assert.equal(scrubText("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abc.def"), "Authorization: Bearer ***");
   assert.equal(scrubText("头 OSS STS.abc:Zm9v"), "头 OSS ***");
+  // 复评指出的误伤：这些话不是凭据，别打码
+  assert.equal(scrubText("OSS AccessKeyId 无效"), "OSS AccessKeyId 无效");
+  assert.equal(scrubText("https://x/a?policy=public"), "https://x/a?policy=public");
+  assert.equal(scrubText("token 已过期"), "token 已过期");
   const plain = "下载失败 HTTP 404：https://example.com/a.png";
   assert.equal(scrubText(plain), plain);
   assert.equal(scrubText(""), "");

@@ -5,6 +5,18 @@
 
 更早的版本（0.1.0 – 0.23.2）在 [CHANGELOG-archive.md](./CHANGELOG-archive.md)，保留完整历史但不进 npm 包（当前版本记录已占包体积的一半以上）。
 
+## [0.34.27] - 2026-12-11
+
+复评（原安全评审者）发现的三处小问题：
+
+### Fixed
+
+- 脱敏不再误伤「OSS AccessKeyId 无效」「?policy=public」这类正常文案：
+  `OSS <id>:<sig>` 现在必须有冒号才算凭据，`policy` 不再是秘密参数
+- `err.hint` 和 `PWISH_DEBUG` 的 stack 也过脱敏（stack 首行就是 message，
+  非 ApiError 的下载错误在 DEBUG 模式下仍可能漏签名地址）
+- 删掉 `writeCachedUser` 里重复的 `tightenPerms` 调用
+
 ## [0.34.26] - 2026-12-11
 
 两个只读评审者（凭证面、网络面）提的问题，逐条核实后修的。核心是**凭据泄漏**。
