@@ -1,0 +1,28 @@
+name: CodeQL
+
+# 静态安全扫描。仓库零依赖、纯 JS，跑的是 JS/TS 规则集。
+# 目的不是替代代码评审，而是让「注入了不可信输入」「路径拼接」这类问题在 CI 里可见。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 3 * * 1" # 每周一凌晨扫一次，抓规则库更新带来的新问题
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+          queries: security-and-quality
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: /language:javascript-typescript
