@@ -117,7 +117,6 @@ async function oauthLogin(args) {
     const { token } = await auth.waitForToken();
     return await persistToken(token, { json: args.flags.json });
   } catch (err) {
-    await auth.close();
     // 超时是「等待失败」不是「用错参数」：按文档给 1，其余保持 2
     const timedOut = err?.code === "OAUTH_TIMEOUT" || /超时/.test(String(err?.message || ""));
     if (timedOut) {
@@ -126,6 +125,10 @@ async function oauthLogin(args) {
       throw e;
     }
     throw new UserError(`登录未完成：${scrubText(String(err.message))}`, "OAUTH_FAILED");
+  } finally {
+    // 成功路径原本靠 waitForToken 自己的 finally 关服务：这里再兜一层，
+    // 保证「登录结束就一定释放端口」这件事不依赖那个内部实现（shutdown 可重复调用）
+    await auth.close();
   }
 }
 

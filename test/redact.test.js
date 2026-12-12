@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const { scrubText, redactValue } = await import("../src/redact.js");
+const { isValidToken } = await import("../src/auth-server.js");
 
 test("签名下载地址里的凭据参数要打码，其余部分保留", () => {
   // OSS 的预签名地址形如 ?OSSAccessKeyId=…&Signature=…&security-token=…
@@ -73,4 +74,16 @@ test("不靠字段名也能拦住：按值形状打码", () => {
   assert.equal(scrubText("请打开 /api/qrcode 轮询"), "请打开 /api/qrcode 轮询");
   assert.equal(scrubText("token 已过期，请重新登录"), "token 已过期，请重新登录");
   assert.equal(scrubText("版本号 v2,1.0.0 兼容"), "版本号 v2,1.0.0 兼容");
+});
+
+test("凡是通过 isValidToken 的 token，都必须被打码（两处形状绑在一起）", () => {
+  // 病根：校验器和脱敏各写一份形状，长 uid 的 token 能过校验却不被打码。
+  // 这条用例直接把两者绑住——改动任一边都会被它抓到。
+  for (const uid of ["1", "10000001", "1234567890123", "98765432109876543210"]) {
+    const token = `v2,${uid},482,0123456789abcdef0123456789abcdef`;
+    assert.ok(isValidToken(token), `样例本身要合法：${token.slice(0, 20)}…`);
+    const masked = scrubText(`Authorization: Bearer ${token}`);
+    assert.ok(!masked.includes("0123456789abcdef"), `过校验的 token 必须被打码：${masked}`);
+    assert.equal(scrubText(`token=${token}`), "token=***");
+  }
 });

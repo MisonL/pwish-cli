@@ -112,6 +112,9 @@ function readJsonBody(req, limit = 8192) {
  * @returns {Promise<{port:number, origin:string, authorizeUrl:string, state:string,
  *   waitForToken:()=>Promise<{token:string}>, close:()=>Promise<void>}>}
  */
+/** 默认时钟（测试注入 nowMs 时用它判断「有没有被替换」）。 */
+const defaultNow = () => Date.now();
+
 export function startAuthServer({
   timeoutMs = 600_000,
   port = 0,
@@ -121,7 +124,7 @@ export function startAuthServer({
   pollQr = pollWechatQr, // 仅测试注入用：避免用例依赖上游网络
   requestQr = requestWechatQr, // 同上
   loginPassword = loginWithPassword, // 同上
-  nowMs = () => Date.now(), // 仅测试注入用：验证限流窗口会随时间放行
+  nowMs = defaultNow, // 仅测试注入用：验证限流窗口会随时间放行
 } = {}) {
   // 按**时间窗**限流，不按会话总量：登录页每 2 秒轮询一次二维码，
   // 而服务要等 10 分钟（超时设计），总量上限会在约 78 秒就掐断正常扫码（已踩过）
@@ -130,7 +133,9 @@ export function startAuthServer({
   let state = newState(); // 交接成功后置 null：state 是一次性的
   const codes = new Map(); // code -> { token, expiresAt }
   let qrCache = null; // { hashKey, qrUrl, at }
-  const postAt = []; // 最近 POST 的时间戳（滑动窗口）
+  const postAt = []; // 最近 POST 的时间戳（滑动窗口，单调时钟）
+  // 测试注入 nowMs 时用它（假时钟），生产用 performance.now()：单调、不受系统时间调整影响
+  const monotonic = () => (nowMs === defaultNow ? performance.now() : nowMs());
   let settled = false;
 
   let resolveToken;
@@ -259,18 +264,21 @@ export function startAuthServer({
 
       // 所有 POST 都要求同源 + JSON：挡住跨站「简单请求」与 text/plain 走私
       if (req.method === "POST") {
-        // 滑动窗口计数：只挡脚本化的密集请求，正常扫码轮询（0.5 次/秒）远够不着
-        const stamp = nowMs();
+        // 先鉴权再计数：跨站请求在这里 403 掉，不占用窗口——否则同机任意进程
+        // 灌满 120 次/分钟就能长期占窗，让真实登录一直吃 429
+        if (!fromSameOrigin()) {
+          sendJson(403, { message: "跨站请求被拒绝" });
+          return;
+        }
+        // 滑动窗口计数：只挡脚本化的密集请求，正常扫码轮询（0.5 次/秒）远够不着。
+        // 用单调时钟：墙钟被回拨时 `stamp - postAt[0]` 会长期为负，窗口永不滑动 → 永久 429
+        const stamp = monotonic();
         while (postAt.length && stamp - postAt[0] > POST_WINDOW_MS) postAt.shift();
         if (postAt.length >= MAX_POSTS_PER_WINDOW) {
           sendJson(429, { message: "请求过于频繁，请重新执行 pwish login" });
           return;
         }
         postAt.push(stamp);
-        if (!fromSameOrigin()) {
-          sendJson(403, { message: "跨站请求被拒绝" });
-          return;
-        }
       }
 
       // 微信二维码：state 必须匹配，否则别的本机进程拿不到二维码轮询入口

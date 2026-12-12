@@ -26,7 +26,7 @@ const SECRET_QUERY = new RegExp(`^(${SECRET_QUERY_NAMES}|${SECRET_QUERY_NAMES2})
 const SECRET_NAMES =
   "signature|ossaccesskeyid|security-token|x-oss-security-token|access_key_id|accesskeyid|hashkey|hash_key";
 const SECRET_NAMES2 =
-  "access_key_secret|security_token|session_key|sessionkey|sessionid|connect\.sid|token|api[_-]?key|secret";
+  "access_key_secret|security_token|session_key|sessionkey|sessionid|connect\\.sid|token|api[_-]?key|secret";
 /** 文本里出现 `名字=值` 时替换值；名字保留，方便定位是哪个参数。 */
 const SECRET_ASSIGN = new RegExp(
   `(\\b(?:${SECRET_NAMES}|${SECRET_NAMES2})\\b\\s*[=:]\\s*)("[^"]*"|'[^']*'|[^\\s&,;"'}]+)`,
@@ -61,7 +61,7 @@ const PASSPORT_TOKEN = /\bv[12],\d+,\d+,[0-9a-zA-Z-]{16,}/g;
 const SHAPE_JWT = "\\beyJ[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]{4,}\\.[A-Za-z0-9_-]{4,}";
 const SHAPE_STS = "\\bSTS\\.[A-Za-z0-9]{12,}";
 const SHAPE_LTAI = "\\bLTAI[A-Za-z0-9]{12,22}";
-const SHAPE_COOKIE = "\\b(Set?-?Cookie)\\s*[=:]\\s*[^\\r\\n]+";
+const SHAPE_COOKIE = "\\b(Set?-?Cookie)\\s*[=:]\\s*[^;\\r\\n]+";
 const SECRET_SHAPE = new RegExp(
   `${SHAPE_JWT}|${SHAPE_STS}|${SHAPE_LTAI}|${SHAPE_COOKIE}`,
   "gi",
