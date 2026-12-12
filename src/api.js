@@ -51,13 +51,16 @@ async function readTextCapped(res, maxBytes) {
 }
 
 /** 读 429 响应里的 Retry-After（秒数或 HTTP 日期）；没有就给 0。 */
+/** 单次自动重试最多等这么久；服务端要求更久时直接失败并说明（别在限流窗口里补枪）。 */
+const MAX_AUTO_WAIT_MS = 30_000;
+
 function retryAfterMs(err) {
   const raw = err?.retryAfter;
   if (raw === undefined || raw === null) return 0;
   const secs = Number(raw);
-  if (Number.isFinite(secs) && secs >= 0) return Math.min(secs * 1000, 30_000);
+  if (Number.isFinite(secs) && secs >= 0) return secs * 1000;
   const at = Date.parse(String(raw));
-  if (Number.isFinite(at)) return Math.min(Math.max(0, at - Date.now()), 30_000);
+  if (Number.isFinite(at)) return Math.max(0, at - Date.now());
   return 0;
 }
 
@@ -164,6 +167,12 @@ export function createClient(overrides = {}) {
         // 重试前给一行提示，避免用户以为命令卡死。
         // 429 优先按服务端给的 Retry-After 等：固定 400ms 等于在限流窗口里再补一枪
         const wait = Math.max(400 * (attempt + 1), retryAfterMs(err));
+        // 服务端要求的等待超过自动重试上限时，等在窗口里再补一枪没有意义：
+        // 与其白跑一次（还多占一次请求配额），不如把「多久后再来」直接告诉用户
+        if (wait > MAX_AUTO_WAIT_MS) {
+          err.message = `${err.message}（服务端要求约 ${Math.ceil(wait / 1000)} 秒后再试，超过自动重试上限，稍后重跑）`;
+          throw err;
+        }
         // 走 log()：--quiet 时不该再刷重试提示（原来裸写 stderr 绕过了开关）
         log(`…重试（${err.code === "TIMEOUT" || err.code === "NETWORK_ERROR" ? err.message.slice(0, 40) : `HTTP ${err.status}`}）`);
         await new Promise((r) => setTimeout(r, wait));

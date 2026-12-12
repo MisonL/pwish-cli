@@ -129,3 +129,34 @@ test("业务码包在 5xx 里时不当网络错误重试", async () => {
   net.code = "NETWORK_ERROR";
   assert.equal(isRetryable(net), true);
 });
+
+test("Retry-After 超过自动重试上限：不重试，把等待时长告诉用户", async () => {
+  // 以前 Retry-After 被硬截到 30 秒：服务端说「等 5 分钟」，我们还是 30 秒后就补一枪，
+  // 白跑一次还多占一次请求配额。现在超过上限直接失败并说明。
+  const { resetFetch, setFetch } = await import("../src/net.js");
+  const { createClient } = await import("../src/api.js");
+  let calls = 0;
+  setFetch(async () => {
+    calls += 1;
+    return {
+      ok: false,
+      status: 429,
+      headers: { get: (k) => (String(k).toLowerCase() === "retry-after" ? "300" : null) },
+      text: async () => JSON.stringify({ status: 429, message: "too many" }),
+    };
+  });
+  try {
+    const client = createClient({ token: "v2,10000001,482,0123456789abcdef0123456789abcdef" });
+    await assert.rejects(
+      () => client.request("/x"),
+      (err) => {
+        assert.match(err.message, /约 300 秒后再试/, `消息要说明等待时长：${err.message}`);
+        assert.match(err.message, /超过自动重试上限/);
+        return true;
+      },
+    );
+    assert.equal(calls, 1, "不该再补一次请求");
+  } finally {
+    resetFetch();
+  }
+});

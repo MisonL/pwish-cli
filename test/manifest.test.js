@@ -224,3 +224,22 @@ test("老键迁移是原子链接：成功搬家、记录完整", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("两个进程各带 5000 条合并后仍不超过上限", () => {
+  // 合并只并集不裁剪：两个进程各自顶到 5000 条，并起来就是 1 万条
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-cap-"));
+  const out = path.join(dir, "out");
+  const bulk = (prefix) => {
+    const done = {};
+    for (let i = 0; i < 5000; i += 1) done[`${prefix}-${i}`] = { at: "2026-01-01T00:00:00.000Z" };
+    return { version: 1, done };
+  };
+  try {
+    saveManifest(out, bulk("a"));
+    saveManifest(out, bulk("b"));
+    const n = Object.keys(loadManifest(out).done).length;
+    assert.ok(n <= 5000, `合并后应有上限，实际 ${n} 条`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

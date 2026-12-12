@@ -166,7 +166,7 @@ export function saveManifest(outDir, data, { now = Date.now() } = {}) {
       /* 内容坏了：当成空清单（加速器坏了不该挡住主流程） */
     }
     if (disk && typeof disk === "object" && disk.done && typeof disk.done === "object") {
-      merged.done = { ...disk.done, ...data.done };
+      merged.done = capEntries({ ...disk.done, ...data.done });
     }
   }
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
@@ -241,16 +241,20 @@ export function pruneManifests({ now = Date.now(), dir = manifestsDir() } = {}) 
   return { removed };
 }
 
+/** 超出上限就按时间砍掉最旧的。合并之后也要裁：两个进程各带 5000 条，并起来就是 1 万。 */
+function capEntries(done) {
+  const keys = Object.keys(done);
+  if (keys.length <= MAX_ENTRIES) return done;
+  keys
+    .sort((a, b) => String(done[a].at).localeCompare(String(done[b].at)))
+    .slice(0, keys.length - MAX_ENTRIES)
+    .forEach((k) => delete done[k]);
+  return done;
+}
+
 export function recordDone(manifest, key, info) {
   manifest.done[key] = { at: new Date().toISOString(), ...info };
-  // 无上限增长会让清单变成几千条的负担：超出就按时间砍掉最旧的
-  const keys = Object.keys(manifest.done);
-  if (keys.length > MAX_ENTRIES) {
-    keys
-      .sort((a, b) => String(manifest.done[a].at).localeCompare(String(manifest.done[b].at)))
-      .slice(0, keys.length - MAX_ENTRIES)
-      .forEach((k) => delete manifest.done[k]);
-  }
+  capEntries(manifest.done);
 }
 
 /**

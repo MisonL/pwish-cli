@@ -463,3 +463,36 @@ test("打开浏览器的子进程不继承 PWISH_TOKEN", async () => {
   // Windows 上 `set pwish_token=` 存的是小写键，delete 固定拼法删不掉——必须按大写比对过滤
   assert.match(src, /k\.toUpperCase\(\) !== "PWISH_TOKEN"/, "env 要按大小写不敏感过滤 PWISH_TOKEN");
 });
+
+test("跨站洪水先被粗粒度闸挡住（不占细粒度窗口）", async (t) => {
+  // 跨站请求会 403，但每秒上千次连接本身就能拖慢服务：闸门放在鉴权之前，
+  // 阈值 600/分钟，远高于正常用量（30/分钟），不影响真实登录
+  let clock = 5_000_000;
+  const auth = await startAuthServer({ timeoutMs: 8000, nowMs: () => clock, loginPassword: async () => ({ token: TOKEN }) });
+  t.after(() => auth.close());
+  await openPage(auth);
+
+  let blocked = null;
+  for (let i = 0; i < 700; i += 1) {
+    const res = await fetch(`${auth.origin}/api/login/password`, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" }, // 跨站「简单请求」的样子
+      body: "{}",
+    });
+    if (res.status === 429) {
+      blocked = i;
+      break;
+    }
+  }
+  assert.notEqual(blocked, null, "700 次跨站 POST 都没被挡");
+  assert.ok(blocked >= 590, `阈值不该低于 600，实际第 ${blocked} 次就挡了`);
+
+  // 洪水过后，正常同源请求要能继续（粗闸窗口滑过 60 秒）
+  clock += 61_000;
+  const ok = await fetch(`${auth.origin}/api/login/password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ account: "a@b.c", password: "pw", state: stateOf(auth) }),
+  });
+  assert.notEqual(ok.status, 429, "窗口滑过后应该放行");
+});

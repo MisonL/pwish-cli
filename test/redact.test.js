@@ -87,3 +87,16 @@ test("凡是通过 isValidToken 的 token，都必须被打码（两处形状绑
     assert.equal(scrubText(`token=${token}`), "token=***");
   }
 });
+
+test("没有前缀的 30 位 AccessKeySecret 也能认出，且不误伤哈希/UUID", () => {
+  // AccessKeySecret 没有前缀可认，只能按形状：30 位且同时含大小写与数字
+  const secret = "AbCdEf0123456789AbCdEf01234567"; // 正好 30
+  assert.equal(scrubText(`上传失败 secret 是 ${secret} 请检查`), "上传失败 secret 是 *** 请检查");
+  // 反例：纯小写十六进制（git sha / md5）、纯数字、UUID 都带连字符或有大小写特征缺失
+  assert.equal(scrubText("commit 4b825dc642cb6eb9a060e54bf8d69288 保留"), "commit 4b825dc642cb6eb9a060e54bf8d69288 保留");
+  assert.equal(scrubText("订单 123456789012345678901234567890 保留"), "订单 123456789012345678901234567890 保留");
+  assert.equal(
+    scrubText("任务 123e4567-e89b-12d3-a456-42661417 保留"),
+    "任务 123e4567-e89b-12d3-a456-42661417 保留",
+  );
+});

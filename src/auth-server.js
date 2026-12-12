@@ -133,7 +133,8 @@ export function startAuthServer({
   let state = newState(); // 交接成功后置 null：state 是一次性的
   const codes = new Map(); // code -> { token, expiresAt }
   let qrCache = null; // { hashKey, qrUrl, at }
-  const postAt = []; // 最近 POST 的时间戳（滑动窗口，单调时钟）
+  const postAt = []; // 通过鉴权的 POST 时间戳（细粒度滑动窗口）
+  const floodWindow = []; // 全部 POST 的时间戳（粗粒度洪水闸）
   // 测试注入 nowMs 时用它（假时钟），生产用 performance.now()：单调、不受系统时间调整影响
   const monotonic = () => (nowMs === defaultNow ? performance.now() : nowMs());
   let settled = false;
@@ -264,7 +265,16 @@ export function startAuthServer({
 
       // 所有 POST 都要求同源 + JSON：挡住跨站「简单请求」与 text/plain 走私
       if (req.method === "POST") {
-        // 先鉴权再计数：跨站请求在这里 403 掉，不占用窗口——否则同机任意进程
+        // 粗粒度洪水闸（600 次/分钟，与是否同源无关）：跨站请求虽然会 403，
+        // 但每秒上千次连接本身就能把服务拖慢，这一层先挡掉
+        const floodAt = nowMs();
+        while (floodWindow.length && floodAt - floodWindow[0] > POST_WINDOW_MS) floodWindow.shift();
+        if (floodWindow.length >= MAX_POSTS_PER_WINDOW * 5) {
+          sendJson(429, { message: "请求过于频繁，请重新执行 pwish login" });
+          return;
+        }
+        floodWindow.push(floodAt);
+        // 先鉴权再计数：跨站请求在这里 403 掉，不占用细粒度窗口——否则同机任意进程
         // 灌满 120 次/分钟就能长期占窗，让真实登录一直吃 429
         if (!fromSameOrigin()) {
           sendJson(403, { message: "跨站请求被拒绝" });

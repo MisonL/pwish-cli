@@ -449,3 +449,27 @@ test("缓存是合法但非对象的 JSON 时不抛错，照常判断升级", as
   assert.deepEqual(installed, ["0.21.0"], "坏缓存要当成没有缓存");
   assert.equal(res.latest, "0.21.0");
 });
+
+test("接管陈旧锁时按内容核对：挪到的不是判定过的那把就放回去", async (t) => {
+  const { takeoverStaleLock } = await import("../src/upgrade.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-takeover-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const lockFile = path.join(dir, "upgrade.lock");
+
+  // 场景：我以为那是「oldone」这把陈旧锁，但别人刚换上自己的「newone」
+  fs.writeFileSync(lockFile, JSON.stringify({ token: "newone", cliPid: process.pid, at: Date.now() }));
+  const took = takeoverStaleLock(lockFile, { token: "oldone" });
+  assert.equal(took, false, "内容对不上要放弃");
+  const left = JSON.parse(fs.readFileSync(lockFile, "utf8"));
+  assert.equal(left.token, "newone", "人家的活锁必须原样在原位");
+  assert.deepEqual(
+    fs.readdirSync(dir).filter((n) => n.includes(".stale.")),
+    [],
+    "不该留下搬运用的一半文件",
+  );
+
+  // 正常路径：内容一致就接管（锁文件被挪走，随后由调用方 wx 重建）
+  fs.writeFileSync(lockFile, JSON.stringify({ token: "oldone", cliPid: 999999, at: 1 }));
+  assert.equal(takeoverStaleLock(lockFile, { token: "oldone" }), true, "内容一致要能接管");
+  assert.equal(fs.existsSync(lockFile), false, "接管后原路径应是空的，等 wx 重建");
+});

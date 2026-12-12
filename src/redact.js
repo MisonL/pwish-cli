@@ -62,8 +62,14 @@ const SHAPE_JWT = "\\beyJ[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]{4,}\\.[A-Za-z0-9_-]{4
 const SHAPE_STS = "\\bSTS\\.[A-Za-z0-9]{12,}";
 const SHAPE_LTAI = "\\bLTAI[A-Za-z0-9]{12,22}";
 const SHAPE_COOKIE = "\\b(Set?-?Cookie)\\s*[=:]\\s*[^;\\r\\n]+";
+/**
+ * 阿里云 AccessKeySecret 就是 30 位大小写字母加数字，没有前缀可认。
+ * 要求「同时有大写、小写、数字」才动手：纯小写十六进制（git sha、md5）、
+ * 纯数字 id、UUID（带连字符）都不会被误伤。
+ */
+const SHAPE_AK_SECRET = "\\b(?=[A-Za-z0-9]{30}\\b)(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])(?=[A-Za-z0-9]*\\d)[A-Za-z0-9]{30}\\b";
 const SECRET_SHAPE = new RegExp(
-  `${SHAPE_JWT}|${SHAPE_STS}|${SHAPE_LTAI}|${SHAPE_COOKIE}`,
+  `${SHAPE_JWT}|${SHAPE_STS}|${SHAPE_LTAI}|${SHAPE_AK_SECRET}|${SHAPE_COOKIE}`,
   "gi",
 );
 

@@ -120,6 +120,36 @@ function noteInstallPid(lockFile, pid) {
   }
 }
 
+/**
+ * 抢一把判定为陈旧的锁：把它 rename 到旁边再删。
+ *
+ * rename 是原子的，同一把锁只有一个进程挪得动；挪走之后**再核对内容**：
+ * 如果挪到的不是我刚才判定陈旧的那把（别人在「判活」和「rename」之间刚建了新锁），
+ * 就把它放回去并放弃——否则会把人家正在用的锁删掉，两边同时自认持锁。
+ *
+ * @returns {boolean} 是否成功接管（false = 放弃本轮）
+ */
+export function takeoverStaleLock(lockFile, seen) {
+  const aside = `${lockFile}.stale.${randomBytes(4).toString("hex")}`;
+  try {
+    fs.renameSync(lockFile, aside);
+  } catch {
+    return false; // 别人先挪走了
+  }
+  const moved = readLock(aside);
+  if (seen?.token && moved?.token && seen.token !== moved.token) {
+    try {
+      fs.linkSync(aside, lockFile); // 放回原位（目标已被占则放弃，至少不删别人的）
+    } catch {
+      /* 放不回去：本轮放弃，锁文件已随 aside 删除 */
+    }
+    fs.rmSync(aside, { force: true });
+    return false;
+  }
+  fs.rmSync(aside, { force: true });
+  return true;
+}
+
 /** 锁是否还被活着的进程占着。 */
 function lockHeld(lockFile, now, staleMs) {
   const info = readLock(lockFile);
@@ -169,16 +199,9 @@ function acquireUpgradeLock({ cacheFile = defaultCacheFile(), now = Date.now(), 
       };
     } catch (err) {
       if (err.code !== "EEXIST") return give;
+      const seen = readLock(lockFile);
       if (lockHeld(lockFile, now, staleMs)) return { ok: false, release() {} };
-      // 没被占用（进程已退出或超过 staleMs）：抢过来。
-      // 用 rename 挪走而不是直接 rmSync——rename 是原子的，同一把锁只有一个进程挪得动，
-      // 另一个拿 ENOENT 就知道「已经有人接管了」，不会两边都自认持锁
-      try {
-        fs.renameSync(lockFile, `${lockFile}.stale.${randomBytes(4).toString("hex")}`);
-        fs.rmSync(`${lockFile}.stale.*`, { force: true });
-      } catch {
-        /* 别人已经接管或删掉了：下一轮 wx 会告诉我们结果 */
-      }
+      if (!takeoverStaleLock(lockFile, seen)) return { ok: false, release() {} };
     }
   }
   return { ok: false, release() {} };
