@@ -21,7 +21,26 @@ import path from "node:path";
  * 运行的目录，子进程跟着继承，退出时一起删。`os.tmpdir()` 每次调用都重读环境变量
  * （实测 Node 24），所以在这里设有效。
  */
-const runTmp = fs.mkdtempSync(path.join(os.tmpdir(), "pw-run-"));
+// 被 SIGKILL（或 `timeout` 升级成 KILL）打断时 exit 钩子不执行，会留下一个空的
+// pw-run-* 目录。开机前顺手清掉 1 小时以上、且确实为空的：不碰别人正在用的
+const systemTmp = os.tmpdir();
+try {
+  for (const name of fs.readdirSync(systemTmp)) {
+    if (!name.startsWith("pw-run-")) continue;
+    const dir = path.join(systemTmp, name);
+    try {
+      const st = fs.statSync(dir);
+      // 1 小时没动过就整棵删（一次测试最多两分钟；前缀是我们的，不会碰到别人的目录）
+      if (Date.now() - st.mtimeMs > 60 * 60_000) fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* 不是目录 / 已经被别人删了：跳过 */
+    }
+  }
+} catch {
+  /* 系统临时目录读不了就算了，不影响测试 */
+}
+
+const runTmp = fs.mkdtempSync(path.join(systemTmp, "pw-run-"));
 process.env.TMPDIR = runTmp;
 process.env.TMP = runTmp;
 process.env.TEMP = runTmp;
