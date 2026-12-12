@@ -5,6 +5,27 @@
 
 更早的版本（0.1.0 – 0.23.2）在 [CHANGELOG-archive.md](./CHANGELOG-archive.md)，保留完整历史但不进 npm 包（当前版本记录已占包体积的一半以上）。
 
+## [0.34.43] - 2026-12-12
+
+### Added
+
+- **接入 CodeQL**（`.github/workflows/codeql.yml`，JS/TS security-and-quality，push / PR / 每周）：
+  仓库之前没有任何静态安全扫描。首轮扫出 30 条，逐条处理完
+
+### Fixed
+
+- `src/cli.js` 里一次只为「校验参数」的 `toolOptions` 调用被赋给了一个从不使用的变量，
+  读起来像死代码（现在写明意图：`--dry-run` 也要在展示计划前拦下非法参数）
+- `scripts/check-version.js` 把版本号插进 `RegExp` 字符串：拼正则要自己处理转义，
+  漏一个字符就静默失配。改成逐行比对
+- 测试里 4 处未使用的导入/变量
+
+### 说明
+
+- 其余 27 条告警：`test/` 下的「URL 子串匹配」「远端键写入」属于本地假服务的正常写法，
+  按「仅在测试中使用」关闭；`src/` 两条按误报关闭并写明理由（只读打开用户文件不创建临时文件；
+  读取用的是已打开的 fd，路径替换绕不过检查）。处理规矩写进 `docs/development.md`
+
 ## [0.34.42] - 2026-12-12
 
 ### Changed
