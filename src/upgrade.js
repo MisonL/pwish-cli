@@ -83,8 +83,56 @@ export function envFlag(value, fallback = false) {
  * 读缓存 → 判断「这版没试过」→ spawn → 写缓存 之间没有互斥：两个 pwish 进程同时结束
  * （agent 批量调用、多终端、并行脚本）会各自启动一次全局安装，npm 在同一 prefix 下
  * 并发安装会互相覆盖、抢锁失败。用 wx 独占创建一把锁把整段包起来。
- * 锁存在但不陈旧时直接跳过本轮——别人正在装，等下次运行即可。
+ *
+ * 锁内容带两样东西：`token`（谁建的，release 只删自己那把）与 `installPid`
+ * （spawn 之后补上的真 npm 进程）。判占用优先看 pid 是否活着：npm 是 detached 的，
+ * 父进程 120ms 就返回了，只靠 mtime 的 10 分钟窗口挡不住它真正在装的那段时间。
  */
+function pidAlive(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try {
+    process.kill(n, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM"; // 进程存在但不属于本用户：一样算活着
+  }
+}
+
+function readLock(lockFile) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(lockFile, "utf8").trim());
+    if (parsed && typeof parsed === "object") return parsed;
+  } catch {
+    /* 老版本写的是纯 pid 文本，或者文件半截：交给 mtime 判断 */
+  }
+  return null;
+}
+
+/** 把真正在跑的 npm 进程记进锁里（只有持锁者会调）。 */
+function noteInstallPid(lockFile, pid) {
+  try {
+    const cur = readLock(lockFile);
+    if (!cur) return;
+    fs.writeFileSync(lockFile, JSON.stringify({ ...cur, installPid: Number(pid) || null }), { mode: 0o600 });
+  } catch {
+    /* 记不上就退回 mtime 窗口，不影响本次安装 */
+  }
+}
+
+/** 锁是否还被活着的进程占着。 */
+function lockHeld(lockFile, now, staleMs) {
+  const info = readLock(lockFile);
+  if (info && (pidAlive(info.installPid) || pidAlive(info.cliPid))) return true;
+  let age;
+  try {
+    // 时钟回拨会让 age 为负：按 0 处理，否则这把锁永远不会被回收
+    age = Math.max(0, now - fs.statSync(lockFile).mtimeMs);
+  } catch {
+    return false; // 文件刚被删：不占用
+  }
+  return age <= staleMs;
+}
 function acquireUpgradeLock({ cacheFile = defaultCacheFile(), now = Date.now(), staleMs = 10 * 60_000 } = {}) {
   // 锁和它保护的状态文件放同一目录：cacheFile 可以被参数覆盖（测试、自定义配置目录），
   // 锁跟着 cacheFile 走才对得上同一份 update.json。
@@ -96,18 +144,23 @@ function acquireUpgradeLock({ cacheFile = defaultCacheFile(), now = Date.now(), 
   } catch {
     return give; // 目录都建不了时不要因为锁而阻断升级
   }
+  const token = randomBytes(6).toString("hex");
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const fd = fs.openSync(lockFile, "wx", 0o600);
       try {
-        fs.writeSync(fd, String(process.pid));
+        fs.writeSync(fd, JSON.stringify({ token, cliPid: process.pid, at: now }));
       } finally {
         fs.closeSync(fd);
       }
       return {
         ok: true,
+        lockFile,
+        // 只删自己建的那把：无条件 rmSync 会把回收方（或别的进程）正在用的锁删掉
         release() {
           try {
+            const cur = readLock(lockFile);
+            if (cur && cur.token !== token) return;
             fs.rmSync(lockFile, { force: true });
           } catch {
             /* 释放失败不该影响命令结果 */
@@ -116,17 +169,13 @@ function acquireUpgradeLock({ cacheFile = defaultCacheFile(), now = Date.now(), 
       };
     } catch (err) {
       if (err.code !== "EEXIST") return give;
-      let age = Infinity;
+      if (lockHeld(lockFile, now, staleMs)) return { ok: false, release() {} };
+      // 没被占用（进程已退出或超过 staleMs）：抢过来。wx 独占创建保证只有一个赢家
       try {
-        age = now - fs.statSync(lockFile).mtimeMs;
-      } catch {
-        /* 刚被删掉：重试一次 */
-      }
-      if (age > staleMs) {
         fs.rmSync(lockFile, { force: true });
-        continue;
+      } catch {
+        /* 刚被别人删掉：重试一次 */
       }
-      return { ok: false, release() {} };
     }
   }
   return { ok: false, release() {} };
@@ -219,7 +268,10 @@ export function compareVersion(a, b) {
 
 function readCache(file) {
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    // 合法但不是对象（null / [] / "x"）时后面的 cache.checkedAt 会直接 TypeError：
+    // 当成坏缓存处理，别让它把升级检查静默打死
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
   } catch {
     return {};
   }
@@ -239,6 +291,11 @@ function writeCache(file, data) {
     fs.renameSync(tmp, file);
   } catch {
     /* 缓存写不了不影响功能 */
+    try {
+      fs.rmSync(tmp, { force: true }); // 但别在配置目录里攒一堆 .tmp
+    } catch {
+      /* 删不掉就算了 */
+    }
   }
 }
 
@@ -277,7 +334,7 @@ function openUpgradeLog() {
  * 必须监听 `error`：没有 npm（精简镜像、PATH 被改）时 spawn 会异步抛错，
  * 不接住就是未捕获异常，把命令本身的正常输出和退出码一起搞乱。
  */
-function installDetached(version) {
+function installDetached(version, onSpawned) {
   return new Promise((resolve) => {
     let settled = false;
     const done = (ok) => {
@@ -308,6 +365,9 @@ function installDetached(version) {
         env: childEnv(),
         windowsHide: true, // Windows 上不要弹出黑色控制台窗口
       });
+      // 把真正在装的进程 pid 交给持锁者记进锁：安装是 detached 的，
+      // 父进程 120ms 就返回，只有记 pid 才能让别的进程知道「还在装」
+      if (child?.pid) onSpawned?.(child.pid);
       // 等一小会儿看它有没有立刻失败（找不到命令/权限不足通常会秒退）
       let settledFast = false;
       child.once("spawn", () => {
@@ -382,12 +442,13 @@ export async function runUpgradeCheck({
 
   let started = false;
   try {
-    started = await install(latest);
+    started = await install(latest, (pid) => noteInstallPid(lock.lockFile, pid));
   } catch {
     started = false;
-  } finally {
-    lock.release();
   }
+  // 安装真跑起来了就**不**释放：锁留给那个 detached 的 npm，别的进程靠 pid 判活。
+  // 没跑起来（或注入的假 install 没有子进程）才释放，否则一把死锁会挡住后续所有升级。
+  if (!started || !pidAlive(readLock(lock.lockFile)?.installPid)) lock.release();
   if (!started) {
     writeCache(cacheFile, { ...readCache(cacheFile), latest, attemptedFor: latest, failedAt: now });
     return {

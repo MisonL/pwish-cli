@@ -57,6 +57,24 @@ pwish login
 - 结果地址只允许 `*.aliyuncs.com` / `*.aoscdn.com` / `*.picwish.cn` 的 https 链接，
   上传授权域名必须是阿里云 OSS，避免服务端返回的地址把请求带到别处。
 
+### 本机服务的安全边界
+
+登录期间 CLI 会在 `127.0.0.1` 上起一个临时服务。它能挡住的是**浏览器里的第三方站点**：
+没有 `Access-Control-Allow-*`，POST 必须是 `application/json`（跨站要先过预检），
+`state` 一次性且兑换后置空，二维码/密码接口还额外要求请求 UA 与首次打开登录页的 UA 一致，
+POST 总量也有上限（40 次，挡脚本化尝试）。
+
+它挡不住的是**同一台机器上以别的用户身份运行的进程**：loopback 上的连接可以随意伪造
+`Origin`、`User-Agent`，`/proc/<pid>/cmdline` 在 Linux 上还是全局可读的，所以含 `state`
+的授权 URL 对同机其他用户并不保密。多用户共享的机器（跳板机、CI runner、共用工作站）上，
+别用浏览器登录，改用管道把 token 喂进去：
+
+```bash
+pwish logout && printf '%s' "$PWISH_TOKEN" | pwish login   # 不经过 argv，不留 URL
+```
+
+这是本机 HTTP 方案的固有边界，不是可以加个头关掉掉的洞；写在这里而不是藏起来。
+
 环境变量：
 
 | 变量 | 作用 |

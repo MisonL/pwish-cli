@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
+import { LoginError } from "../src/passport.js";
 import { CODE_TTL_MS, newState, isValidToken, startAuthServer, base64url } from "../src/auth-server.js";
 
 const TOKEN = "v2,10000001,482,0123456789abcdef0123456789abcdef";
@@ -389,4 +391,52 @@ test("客户端中途断开不会让服务崩溃（异步 handler 不能抛 unha
   const health = await fetch(`${base}/health`);
   assert.equal(health.status, 200, "服务必须还活着");
   assert.deepEqual(rejections, [], `不应有未处理的 rejection：${rejections.map((e) => e.message).join("; ")}`);
+});
+
+test("上游报错里的凭据不会回显到登录页", async (t) => {
+  const auth = await startAuthServer({
+    timeoutMs: 8000,
+    loginPassword: async () => {
+      throw new LoginError("账号或密码错误（Authorization: Bearer v2,10000001,482,deadbeefdeadbeefdeadbeefdeadbeef）");
+    },
+  });
+  t.after(() => auth.close());
+  await openPage(auth);
+  const res = await fetch(`${auth.origin}/api/login/password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ account: "a@b.c", password: "pw", state: stateOf(auth) }),
+  });
+  const text = await res.text();
+  assert.match(text, /账号或密码错误/, "人话要留下");
+  assert.ok(!text.includes("deadbeef"), `响应体里不能带出 token：${text}`);
+});
+
+test("POST 数量有上限，脚本化暴力尝试会被挡下", async (t) => {
+  const auth = await startAuthServer({ timeoutMs: 8000, loginPassword: async () => ({ token: TOKEN }) });
+  t.after(() => auth.close());
+  await openPage(auth);
+  let blocked = null;
+  for (let i = 0; i < 45; i += 1) {
+    const res = await fetch(`${auth.origin}/api/login/password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ account: "a@b.c", password: "x", state: stateOf(auth) }),
+    });
+    if (res.status === 429) {
+      blocked = i;
+      break;
+    }
+  }
+  assert.notEqual(blocked, null, `45 次 POST 都没触发上限（第 ${blocked} 次）`);
+  assert.ok(blocked >= 39, `上限不该低于 40，实际第 ${blocked} 次就拦了`);
+});
+
+test("打开浏览器的子进程不继承 PWISH_TOKEN", async () => {
+  // 源码形状守卫：open/xdg-open/start 只是去打开一个 URL，没必要带上登录态
+  const src = fs.readFileSync(new URL("../src/auth-server.js", import.meta.url), "utf8");
+  const call = src.match(/execFile\(cmd, args, (\{[^}]*\})/);
+  assert.ok(call, "没找到 execFile 调用");
+  assert.match(call[1], /env/, "execFile 必须显式传 env");
+  assert.match(src, /delete env\.PWISH_TOKEN/, "env 里要删掉 PWISH_TOKEN");
 });

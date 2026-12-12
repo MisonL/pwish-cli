@@ -59,6 +59,9 @@ npm i -g pwish-cli@latest        # 手动升级
   （`ignore-scripts`）：本包零依赖零脚本，禁掉没有代价；不这么做的话，
   项目级 `.npmrc` 就能把安装指到别的源并执行脚本
 - 子进程的工作目录隔离到临时目录，读不到当前仓库的 `.npmrc`
-- 以 root 运行（`sudo pwish`）时不自动升级
+- 以 root 运行（`sudo pwish`）时不自动升级。Windows 上没有 `geteuid`，**识别不出「以管理员
+  身份运行的普通账户」**，所以这条保护在 Windows 的提权终端里不生效——那里 `npm i -g` 的
+  默认 prefix 在用户目录下（`%APPDATA%\npm`），本来也不需要提权；真把 prefix 指到 Program Files
+  时，无人值守安装会失败并留下日志，不会静默改系统目录
 - 多个 pwish 进程同时结束时只会有一次真正安装（配置目录下的 `upgrade.lock`）
 - Windows 下用 `npm.cmd` 后台安装（不会弹控制台窗口），缓存目录与配置目录一致（`%USERPROFILE%\.config\pwish`）

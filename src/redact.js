@@ -36,6 +36,15 @@ const SECRET_ASSIGN = new RegExp(
 const SECRET_SCHEME =
   /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=:-]{8,}|\bOSS\s+[A-Za-z0-9._~+/=-]{4,}:[A-Za-z0-9._~+/=:-]{4,}/g;
 
+/**
+ * passport token 自己的形状：`v2,<user_id>,482,<32 位十六进制>`。
+ *
+ * 上面 Bearer 那条的字符类里**没有逗号**，所以 `Bearer v2,10000001,482,abcd…`
+ * 一个字符都匹配不上（`v2` 只有 2 位就撞上逗号）。这是本项目最常见的 token 形态，
+ * 必须单独按形状兜住——不能只指望 scheme 那条。
+ */
+const PASSPORT_TOKEN = /\bv[12],\d{1,12},\d{1,8},[0-9a-zA-Z-]{16,}/g;
+
 const MASK = "***";
 
 /** 把一段文本里的凭据形状打码；非字符串原样返回。 */
@@ -43,6 +52,7 @@ export function scrubText(input) {
   if (typeof input !== "string" || input === "") return input;
   let out = input
     .replace(SECRET_SCHEME, (m, scheme) => (scheme ? `${scheme} ${MASK}` : `OSS ${MASK}`))
+    .replace(PASSPORT_TOKEN, MASK)
     .replace(SECRET_ASSIGN, (_m, prefix) => `${prefix}${MASK}`);
   // 查询串里的签名参数：`?a=1&Signature=xxx&b=2` —— 上面的 SECRET_ASSIGN 已经把值吃了，
   // 这里再兜一层 base64/百分号编码的情况（值里可能带 & 以外的转义字符）

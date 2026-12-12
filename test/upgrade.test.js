@@ -370,3 +370,67 @@ test("并发升级有锁：另一个进程刚建了锁时不再启动第二次�
   assert.equal(res2.upgrading, true);
   assert.equal(fs.existsSync(lockFile), false, "升级结束后锁要释放");
 });
+
+test("锁在 npm 还在跑时不释放：mtime 过期也不算空闲", async (t) => {
+  // 上一版锁只管「发起」：spawn 后 120ms 就 release，而 npm 是 detached 长任务，
+  // 错开几百毫秒的第二个进程照样会并发装同一个 prefix。现在锁里记 npm 的 pid。
+  const cacheFile = tmpCache(t);
+  const lockFile = path.join(path.dirname(cacheFile), "upgrade.lock");
+  // 用本测试进程的 pid 当「还在装的 npm」：它还活着
+  fs.writeFileSync(lockFile, JSON.stringify({ token: "aaaaaa", cliPid: 999999, installPid: process.pid, at: Date.now() }));
+  const old = Date.now() - 11 * 60_000;
+  fs.utimesSync(lockFile, new Date(old), new Date(old)); // mtime 已「过期」
+
+  const installed = [];
+  await runUpgradeCheck({
+    current: "0.20.10",
+    cacheFile,
+    env: {},
+    installedGlobally: true,
+    fetchImpl: fetchReturning("0.21.0"),
+    install: (v) => installed.push(v),
+  });
+  assert.deepEqual(installed, [], "子进程还活着就不能启动第二次安装");
+});
+
+test("release 只删自己那把锁", async (t) => {
+  // 场景：我们持锁 → 安装没跑起来 → 释放。中间另一进程把锁抢走（我们的锁过期被回收），
+  // 无条件 rmSync 会把对方正在用的锁删掉，互斥形同虚设。
+  const cacheFile = tmpCache(t);
+  const lockFile = path.join(path.dirname(cacheFile), "upgrade.lock");
+  let stolen = false;
+  await runUpgradeCheck({
+    current: "0.20.10",
+    cacheFile,
+    env: {},
+    installedGlobally: true,
+    fetchImpl: fetchReturning("0.21.0"),
+    install: () => {
+      // 模拟另一个进程在我们安装失败后立刻建了自己的锁
+      fs.rmSync(lockFile, { force: true });
+      fs.writeFileSync(lockFile, JSON.stringify({ token: "deadbeef", cliPid: process.pid, at: Date.now() }));
+      stolen = true;
+      return false; // 安装没起来 → 走 release()
+    },
+  });
+  assert.ok(stolen);
+  assert.equal(JSON.parse(fs.readFileSync(lockFile, "utf8")).token, "deadbeef", "不能删别人的锁");
+});
+
+test("缓存是合法但非对象的 JSON 时不抛错，照常判断升级", async (t) => {
+  // null / [] / "x" 都是合法 JSON；旧实现直接读 cache.checkedAt → TypeError，
+  // 被 bin 的兜底 catch 吞掉，结果是升级检查静默停摆
+  const cacheFile = tmpCache(t);
+  fs.writeFileSync(cacheFile, "null");
+  const installed = [];
+  const res = await runUpgradeCheck({
+    current: "0.20.10",
+    cacheFile,
+    env: {},
+    installedGlobally: true,
+    fetchImpl: fetchReturning("0.21.0"),
+    install: (v) => installed.push(v),
+  });
+  assert.deepEqual(installed, ["0.21.0"], "坏缓存要当成没有缓存");
+  assert.equal(res.latest, "0.21.0");
+});

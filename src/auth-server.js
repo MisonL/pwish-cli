@@ -2,6 +2,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { renderLoginPage, renderDonePage, renderErrorPage } from "./login-page.js";
+import { scrubText } from "./redact.js";
 import { loginWithPassword, requestWechatQr, pollWechatQr, LoginError } from "./passport.js";
 
 /**
@@ -61,7 +62,11 @@ export function openBrowser(url, { timeoutMs = 3000 } = {}) {
       clearTimeout(timer);
       resolve(ok);
     };
-    const child = execFile(cmd, args, { timeout: timeoutMs }, (err) => {
+    // 打开浏览器只是个 exec，没必要把登录态继承过去：token 会出现在子进程及其
+    // 派生进程的 env 里（同机用户能读 /proc/<pid>/environ），泄漏面白扩一圈
+    const env = { ...process.env };
+    delete env.PWISH_TOKEN;
+    const child = execFile(cmd, args, { timeout: timeoutMs, env }, (err) => {
       if (err) child?.kill?.();
       finish(!err);
     });
@@ -114,9 +119,11 @@ export function startAuthServer({
   requestQr = requestWechatQr, // 同上
   loginPassword = loginWithPassword, // 同上
 } = {}) {
+  const MAX_POSTS = 40;
   let state = newState(); // 交接成功后置 null：state 是一次性的
   const codes = new Map(); // code -> { token, expiresAt }
   let qrCache = null; // { hashKey, qrUrl, at }
+  let postCount = 0; // 单次登录会话内的 POST 计数（见 MAX_POSTS）
   let settled = false;
 
   let resolveToken;
@@ -244,9 +251,17 @@ export function startAuthServer({
       }
 
       // 所有 POST 都要求同源 + JSON：挡住跨站「简单请求」与 text/plain 走私
-      if (req.method === "POST" && !fromSameOrigin()) {
-        sendJson(403, { message: "跨站请求被拒绝" });
-        return;
+      if (req.method === "POST") {
+        // 登录页的正常用量是个位数点击；上限只用来挡住脚本化的暴力尝试
+        postCount += 1;
+        if (postCount > MAX_POSTS) {
+          sendJson(429, { message: "请求过多，请重新执行 pwish login" });
+          return;
+        }
+        if (!fromSameOrigin()) {
+          sendJson(403, { message: "跨站请求被拒绝" });
+          return;
+        }
       }
 
       // 微信二维码：state 必须匹配，否则别的本机进程拿不到二维码轮询入口
@@ -301,7 +316,7 @@ export function startAuthServer({
         } catch (err) {
           if (err instanceof LoginError) {
             qrCache = null; // 失效后允许重新获取
-            sendJson(200, { status: "error", message: err.message });
+            sendJson(200, { status: "error", message: scrubText(String(err.message).slice(0, 200)) });
           } else throw err;
         }
         return;
@@ -322,7 +337,7 @@ export function startAuthServer({
           const result = await loginPassword({ account: String(body.account || "").trim(), password: String(body.password || "") });
           sendJson(200, { redirect: issueRedirect(result.token) });
         } catch (err) {
-          if (err instanceof LoginError) sendJson(200, { message: err.message });
+          if (err instanceof LoginError) sendJson(200, { message: scrubText(String(err.message).slice(0, 200)) });
           else throw err;
         }
         return;
@@ -355,7 +370,9 @@ export function startAuthServer({
       sendHtml(404, renderErrorPage("未知路径"));
     } catch (err) {
       // /api/* 必须回 JSON，否则前端解析 HTML 失败，用户只会看到「无法连接本机服务」
-      const friendly = { BODY_TOO_LARGE: "请求体过大", BAD_JSON: "请求格式不正确" }[err.message] || err.message;
+      const raw = { BODY_TOO_LARGE: "请求体过大", BAD_JSON: "请求格式不正确" }[err.message] || err.message;
+      // 这个字符串会进 HTTP 响应体（浏览器能看到）：按全局策略先脱敏再回显
+      const friendly = scrubText(String(raw || "").slice(0, 200));
       // 用户中途关掉标签页时连接已断，写响应会抛错；这里必须兜住，
       // 否则 async handler 的 rejection 会变成 unhandledRejection 把 CLI 进程打死
       try {

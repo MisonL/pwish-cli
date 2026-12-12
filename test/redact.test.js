@@ -43,3 +43,18 @@ test("redactValue 按字段名脱敏，且钻进字符串值里", () => {
   assert.equal(out.items[1].note, "Signature=***");
   assert.equal(out.items[1].keep, "ok", "无关字段不能动");
 });
+
+test("passport 自己的 token 形状也要拦住", () => {
+  // Bearer 那条字符类不含逗号，`v2,<uid>,482,<hex>` 以前一个字符都匹配不上——
+  // 而这正是本项目最常见的 token 形态
+  const secret = "v2,10000001,482,deadbeefdeadbeefdeadbeefdeadbeef";
+  const out = scrubText(`Authorization: Bearer ${secret}`);
+  assert.ok(!out.includes("deadbeef"), `整段都要打码：${out}`);
+  assert.ok(!out.includes("10000001"), `user_id 也在凭据里：${out}`);
+  assert.equal(scrubText(`token=${secret}`), "token=***");
+
+  // 别把普通文本吃进去：这三条都不该出现 ***
+  assert.equal(scrubText("OSS AccessKeyId 无效"), "OSS AccessKeyId 无效");
+  assert.equal(scrubText("接口返回 429，请稍后重试"), "接口返回 429，请稍后重试");
+  assert.equal(scrubText("版本号 v2,1.0.0 兼容"), "版本号 v2,1.0.0 兼容");
+});

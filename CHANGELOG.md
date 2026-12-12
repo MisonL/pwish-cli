@@ -5,6 +5,40 @@
 
 更早的版本（0.1.0 – 0.23.2）在 [CHANGELOG-archive.md](./CHANGELOG-archive.md)，保留完整历史但不进 npm 包（当前版本记录已占包体积的一半以上）。
 
+## [0.34.38] - 2026-12-12
+
+安全面审查（升级链路 / 本机授权服务 / 网络白名单）的结论。
+
+### Security
+
+- **脱敏漏掉了 passport token 自己的形状**：`Bearer` 那条正则的字符类里没有逗号，而
+  `v2,<user_id>,482,<secret>` 全是逗号——一个字符都匹配不上。这是本项目最常见的 token 形态，
+  以前只要它出现在错误消息里就会原样打到 stderr / `--json`。现在按整段形状打码（含 user_id）
+- **登录页会回显未脱敏的上游报错**：`/api/*` 出错时把 `err.message` 原样写进响应体（浏览器可见）。
+  现在统一先过 `scrubText` 再截断
+- **打开浏览器的子进程继承 `PWISH_TOKEN`**：`open` / `xdg-open` / `start` 只是去开个 URL，
+  没必要带上登录态（同机用户能读 `/proc/<pid>/environ`）。现在显式剔除
+
+### Fixed
+
+- **升级锁只管「发起」不管「安装」**（P2）：npm 是 detached 的，父进程 120ms 就 `release()`，
+  错开几百毫秒的第二个进程照样并发装同一个 prefix。现在锁里记下 npm 的真实 pid，
+  持锁期间不释放，别的进程按 pid 判活来决定跳过还是接管
+- **`release()` 不校验持有者**（P2）：无条件 `rmSync` 会把回收方正在用的锁删掉。
+  现在锁里带一次性 token，只删自己建的那把
+- **时钟回拨会让锁永不回收**：`age` 为负时 `age > staleMs` 永远不成立。现在按 0 处理
+- **`update.json` 是合法但非对象的 JSON（如 `null`）时抛 TypeError**：被 bin 的兜底 catch
+  吞掉，结果是升级检查静默停摆。现在坏缓存一律当成空缓存
+- **`writeCache` 写失败留下 `update.json.*.tmp` 垃圾**：失败路径补上清理
+- **登录服务没有请求上限**：单次会话 POST 上限 40 次，挡脚本化暴力尝试
+
+### Docs
+
+- `docs/login.md` 新增「本机服务的安全边界」：挡得住浏览器里的第三方站点，
+  **挡不住同机其他用户**（loopback 上 UA/Origin 都能伪造，Linux 的 cmdline 全局可读）；
+  多用户机器改用管道喂 token，不经过 argv
+- `docs/install.md` 说清 Windows 识别不出提权终端（没有 `geteuid`），以及为什么影响有限
+
 ## [0.34.37] - 2026-12-11
 
 ### Changed
