@@ -22,10 +22,15 @@
 1. **改代码**，确保 `npm run verify` 全绿（自检 + 版本一致性 + 格式 + 全部测试 + 包体积）。
 2. **更新 CHANGELOG.md**：在 `[Unreleased]` 之下写新版本段落（`## [X.Y.Z] - YYYY-MM-DD`），标注日期。
    分类用 Keep a Changelog 的六类：Added / Changed / Deprecated / Removed / Fixed / Security。
-3. **升版本号**：`npm version patch|minor|major --no-git-tag-version`，再手动 `git tag -a vX.Y.Z`
-   （`npm version` 默认会自己打 tag，与发布脚本二选一，别两边都打）。
-4. **提交并推送**：`git add -A && git commit`，然后 `git push && git push --tags`。
+3. **升版本号**：`npm version patch|minor|major --no-git-tag-version`（`npm version` 默认会自己
+   打 tag，与手动 `git tag` 二选一，别两边都打）。
+4. **提交并推送 main**：`git add -A && git commit`，然后 `git push`。**这一步先不要打 tag。**
 5. **发布**：`npm publish`（`prepublishOnly` 会自动再跑一遍 verify）。
+   **verify 看退出码，别 grep `✓`**：只匹配成功行会把失败那一行滤掉——
+   0.34.38 就是这么让 tag 先跑在了 publish 前面，结果 tag 指着个从未发布的提交。
+5b. **发布成功后再打 tag**：`git tag -a vX.Y.Z && git push origin refs/tags/vX.Y.Z`。
+   这样 tag 永远指向真正发布出去的那个提交；已经推上去的 tag 一律不移动、不删除，
+   发错了就补一个小版本（见 0.34.38 / 0.34.39）。
 6. **等 registry 真有这个 tarball 再装**：`npm publish` 成功不代表立刻能装，CDN 同步要几分钟
    （实测每次要轮询十几到二十次）。先探测
    `curl -s -o /dev/null -w "%{http_code}" https://registry.npmjs.org/pwish-cli/-/pwish-cli-X.Y.Z.tgz`
