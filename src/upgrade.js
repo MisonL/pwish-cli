@@ -170,11 +170,14 @@ function acquireUpgradeLock({ cacheFile = defaultCacheFile(), now = Date.now(), 
     } catch (err) {
       if (err.code !== "EEXIST") return give;
       if (lockHeld(lockFile, now, staleMs)) return { ok: false, release() {} };
-      // 没被占用（进程已退出或超过 staleMs）：抢过来。wx 独占创建保证只有一个赢家
+      // 没被占用（进程已退出或超过 staleMs）：抢过来。
+      // 用 rename 挪走而不是直接 rmSync——rename 是原子的，同一把锁只有一个进程挪得动，
+      // 另一个拿 ENOENT 就知道「已经有人接管了」，不会两边都自认持锁
       try {
-        fs.rmSync(lockFile, { force: true });
+        fs.renameSync(lockFile, `${lockFile}.stale.${randomBytes(4).toString("hex")}`);
+        fs.rmSync(`${lockFile}.stale.*`, { force: true });
       } catch {
-        /* 刚被别人删掉：重试一次 */
+        /* 别人已经接管或删掉了：下一轮 wx 会告诉我们结果 */
       }
     }
   }
@@ -278,10 +281,13 @@ function readCache(file) {
 }
 
 function writeCache(file, data) {
+  // tmp 必须声明在 try **外面**：上一版写在里面，catch 里那句 rmSync(tmp)
+  // 拿到的是 ReferenceError，又被自己的内层 catch 吞掉——临时文件从来没被清过
+  let tmp = null;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     // 同 config.js：随机名 + wx，避免可预测的临时名被软链利用
-    const tmp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+    tmp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
     const fd = fs.openSync(tmp, "wx", 0o600);
     try {
       fs.writeFileSync(fd, JSON.stringify(data, null, 2));
@@ -292,7 +298,7 @@ function writeCache(file, data) {
   } catch {
     /* 缓存写不了不影响功能 */
     try {
-      fs.rmSync(tmp, { force: true }); // 但别在配置目录里攒一堆 .tmp
+      if (tmp) fs.rmSync(tmp, { force: true }); // 但别在配置目录里攒一堆 .tmp
     } catch {
       /* 删不掉就算了 */
     }
@@ -429,6 +435,9 @@ export async function runUpgradeCheck({
     }
   }
 
+  // registry（或被改过的本地缓存）给的不一定是版本号：控制字符会原样进终端，
+  // 所以在这里一次校验干净，后面「展示」和「拼安装命令」用的都是这个值
+  if (typeof latest === "string" && !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(latest)) latest = null;
   if (!latest || compareVersion(latest, current) <= 0) return { checked, latest };
 
   // 同一版本只尝试一次：失败后静默（提示只在失败那一次给过），避免每次运行都刷一行

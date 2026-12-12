@@ -412,24 +412,46 @@ test("上游报错里的凭据不会回显到登录页", async (t) => {
   assert.ok(!text.includes("deadbeef"), `响应体里不能带出 token：${text}`);
 });
 
-test("POST 数量有上限，脚本化暴力尝试会被挡下", async (t) => {
-  const auth = await startAuthServer({ timeoutMs: 8000, loginPassword: async () => ({ token: TOKEN }) });
+test("限流按时间窗：密集请求被挡，但正常扫码轮询的节奏不受影响", async (t) => {
+  // 上一版按「会话总次数 40」计数，客户端每 2 秒轮询一次 → 约 78 秒就 429，
+  // 而服务本身要等 10 分钟：正常慢一点的扫码（锁屏、找扫一扫）必挂。
+  let clock = 1_000_000;
+  const auth = await startAuthServer({
+    timeoutMs: 8000,
+    nowMs: () => clock,
+    loginPassword: async () => ({ token: TOKEN }),
+  });
   t.after(() => auth.close());
   await openPage(auth);
-  let blocked = null;
-  for (let i = 0; i < 45; i += 1) {
-    const res = await fetch(`${auth.origin}/api/login/password`, {
+  const post = () =>
+    fetch(`${auth.origin}/api/login/password`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ account: "a@b.c", password: "x", state: stateOf(auth) }),
     });
+
+  // 正常节奏：每 2 秒一次，连打 100 次（=200 秒，比二维码 120 秒自动换码还长）都不能被拦
+  for (let i = 0; i < 100; i += 1) {
+    clock += 2000;
+    const res = await post();
+    assert.notEqual(res.status, 429, `第 ${i + 1} 次轮询（每 2 秒一次）不该被限流`);
+  }
+
+  // 密集请求：同一时刻灌 200 次，必须出现 429
+  let blocked = null;
+  for (let i = 0; i < 200; i += 1) {
+    const res = await post();
     if (res.status === 429) {
       blocked = i;
       break;
     }
   }
-  assert.notEqual(blocked, null, `45 次 POST 都没触发上限（第 ${blocked} 次）`);
-  assert.ok(blocked >= 39, `上限不该低于 40，实际第 ${blocked} 次就拦了`);
+  assert.notEqual(blocked, null, "同一时刻灌 200 次都没触发限流");
+
+  // 窗口滑过去之后要重新放行（限流不该变成永久封禁）
+  clock += 61_000;
+  const after = await post();
+  assert.notEqual(after.status, 429, "过了 60 秒窗口仍被拦，说明窗口没滑");
 });
 
 test("打开浏览器的子进程不继承 PWISH_TOKEN", async () => {
@@ -438,5 +460,6 @@ test("打开浏览器的子进程不继承 PWISH_TOKEN", async () => {
   const call = src.match(/execFile\(cmd, args, (\{[^}]*\})/);
   assert.ok(call, "没找到 execFile 调用");
   assert.match(call[1], /env/, "execFile 必须显式传 env");
-  assert.match(src, /delete env\.PWISH_TOKEN/, "env 里要删掉 PWISH_TOKEN");
+  // Windows 上 `set pwish_token=` 存的是小写键，delete 固定拼法删不掉——必须按大写比对过滤
+  assert.match(src, /k\.toUpperCase\(\) !== "PWISH_TOKEN"/, "env 要按大小写不敏感过滤 PWISH_TOKEN");
 });

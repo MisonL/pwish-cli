@@ -283,7 +283,22 @@ test("registry 给的版本号不是 semver 时不触发安装", async () => {
       },
     });
     assert.ok(!out.upgrading, "不该把非版本号拼进命令去安装");
-    assert.equal(out.latest, "1.2.3; rm -rf /", "仍可展示给用户看");
+    // 以前这里断言「仍可展示给用户看」：registry 或被改过的缓存给什么就原样打到终端，
+    // 控制字符能借此进终端。现在校验不过就当没有新版本，既不装也不显示。
+    assert.equal(out.latest, null, "没通过校验的版本号既不装也不展示");
+    assert.equal(out.notice, undefined, "不该为用户拼一句含原始字符串的提示");
+
+    // 带终端控制字符的版本号：一个字节都不能进 notice
+    const esc = await runUpgradeCheck({
+      current: "0.0.1",
+      cacheFile: cache,
+      now: Date.now(),
+      env: {},
+      installedGlobally: true,
+      fetchImpl: async () => ({ ok: true, text: async () => JSON.stringify({ version: "9.9.9\u001b[31mEVIL" }) }),
+      install: async () => true,
+    });
+    assert.equal(esc.notice, undefined, `控制字符不能进终端：${esc.notice}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

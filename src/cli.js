@@ -4,6 +4,7 @@ import os from "node:os";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { parseArgs, readStdin } from "./args.js";
+import { scrubText } from "./redact.js";
 // 工具的 run 函数已随 TOOLS 表迁到 registry.js，这里只留结果解析需要的辅助
 import { resultUrls, TARGET_ASPECT, TRANSLATE_LANGS } from "./tools.js";
 import {
@@ -86,7 +87,9 @@ async function oauthLogin(args) {
   try {
     auth = await startAuthServer({ timeoutMs, port });
   } catch (err) {
-    throw new UserError(`无法启动本机授权服务：${err.message}`, "AUTH_SERVER_FAILED");
+    // 进 stderr、`--json` 下还会进 stdout：消息一律先脱敏（与 bin 的口径一致）
+    const why = err?.message ? `：${scrubText(err.message)}` : "";
+    throw new UserError(`无法启动本机授权服务${why}`, "AUTH_SERVER_FAILED");
   }
   log(`${cyan}已启动本机授权服务${reset} http://127.0.0.1:${auth.port}`);
   const waitText = timeoutMs >= 60_000 ? `${Math.round(timeoutMs / 60000)} 分钟` : `${Math.round(timeoutMs / 1000)} 秒`;
@@ -122,7 +125,7 @@ async function oauthLogin(args) {
       e.code = "OAUTH_TIMEOUT";
       throw e;
     }
-    throw new UserError(`登录未完成：${err.message}`, "OAUTH_FAILED");
+    throw new UserError(`登录未完成：${scrubText(String(err.message))}`, "OAUTH_FAILED");
   }
 }
 

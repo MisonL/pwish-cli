@@ -64,8 +64,11 @@ export function openBrowser(url, { timeoutMs = 3000 } = {}) {
     };
     // 打开浏览器只是个 exec，没必要把登录态继承过去：token 会出现在子进程及其
     // 派生进程的 env 里（同机用户能读 /proc/<pid>/environ），泄漏面白扩一圈
-    const env = { ...process.env };
-    delete env.PWISH_TOKEN;
+    // Windows 上键名大小写不固定（`set pwish_token=` 会存成小写），
+    // 所以按「大写后等于 PWISH_TOKEN」过滤，而不是 delete 一个固定拼法
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([k]) => k.toUpperCase() !== "PWISH_TOKEN"),
+    );
     const child = execFile(cmd, args, { timeout: timeoutMs, env }, (err) => {
       if (err) child?.kill?.();
       finish(!err);
@@ -118,12 +121,16 @@ export function startAuthServer({
   pollQr = pollWechatQr, // 仅测试注入用：避免用例依赖上游网络
   requestQr = requestWechatQr, // 同上
   loginPassword = loginWithPassword, // 同上
+  nowMs = () => Date.now(), // 仅测试注入用：验证限流窗口会随时间放行
 } = {}) {
-  const MAX_POSTS = 40;
+  // 按**时间窗**限流，不按会话总量：登录页每 2 秒轮询一次二维码，
+  // 而服务要等 10 分钟（超时设计），总量上限会在约 78 秒就掐断正常扫码（已踩过）
+  const POST_WINDOW_MS = 60_000;
+  const MAX_POSTS_PER_WINDOW = 120; // 2 秒轮询 = 30 次/分钟，留 4 倍余量
   let state = newState(); // 交接成功后置 null：state 是一次性的
   const codes = new Map(); // code -> { token, expiresAt }
   let qrCache = null; // { hashKey, qrUrl, at }
-  let postCount = 0; // 单次登录会话内的 POST 计数（见 MAX_POSTS）
+  const postAt = []; // 最近 POST 的时间戳（滑动窗口）
   let settled = false;
 
   let resolveToken;
@@ -252,12 +259,14 @@ export function startAuthServer({
 
       // 所有 POST 都要求同源 + JSON：挡住跨站「简单请求」与 text/plain 走私
       if (req.method === "POST") {
-        // 登录页的正常用量是个位数点击；上限只用来挡住脚本化的暴力尝试
-        postCount += 1;
-        if (postCount > MAX_POSTS) {
-          sendJson(429, { message: "请求过多，请重新执行 pwish login" });
+        // 滑动窗口计数：只挡脚本化的密集请求，正常扫码轮询（0.5 次/秒）远够不着
+        const stamp = nowMs();
+        while (postAt.length && stamp - postAt[0] > POST_WINDOW_MS) postAt.shift();
+        if (postAt.length >= MAX_POSTS_PER_WINDOW) {
+          sendJson(429, { message: "请求过于频繁，请重新执行 pwish login" });
           return;
         }
+        postAt.push(stamp);
         if (!fromSameOrigin()) {
           sendJson(403, { message: "跨站请求被拒绝" });
           return;

@@ -58,3 +58,19 @@ test("passport 自己的 token 形状也要拦住", () => {
   assert.equal(scrubText("接口返回 429，请稍后重试"), "接口返回 429，请稍后重试");
   assert.equal(scrubText("版本号 v2,1.0.0 兼容"), "版本号 v2,1.0.0 兼容");
 });
+
+test("不靠字段名也能拦住：按值形状打码", () => {
+  // 字段名来自上游，拼法与大小写都不受我们控制；只按名字打码一定有漏口
+  // （passport token 那次就是——Bearer 的字符类里没有逗号）
+  const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N";
+  assert.ok(!scrubText(`令牌 ${jwt}`).includes("eyJ"), "裸 JWT 要整段打码");
+  assert.ok(!scrubText("临时凭据 STS.NTNJhZjg4YmEwMjM0 无效").includes("NTNJ"), "STS AccessKeyId 要打码");
+  assert.ok(!scrubText("扫码失败 hashKey=1234567890abcdef1234567890abcdef").includes("1234567890abcdef"), "QR 会话凭据要打码");
+  assert.ok(!scrubText("上游返回 session_key: abcdef1234567890").includes("abcdef1234567890"));
+  assert.ok(!scrubText("Cookie: sessionid=abcdef123456").includes("abcdef123456"), "整行 Cookie 都要打码");
+
+  // 反向：正常文案不能被吃掉
+  assert.equal(scrubText("请打开 /api/qrcode 轮询"), "请打开 /api/qrcode 轮询");
+  assert.equal(scrubText("token 已过期，请重新登录"), "token 已过期，请重新登录");
+  assert.equal(scrubText("版本号 v2,1.0.0 兼容"), "版本号 v2,1.0.0 兼容");
+});
