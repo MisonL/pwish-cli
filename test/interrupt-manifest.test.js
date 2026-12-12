@@ -3,12 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { setInterruptHook, runInterruptHook } from "../src/interrupt.js";
-import { loadManifest, manifestsDir, saveManifest, manifestPath } from "../src/manifest.js";
+import { loadManifest, manifestsDir, saveManifest } from "../src/manifest.js";
 
-const BIN = fileURLToPath(new URL("../bin/pwish.js", import.meta.url));
 const TOKEN = "v2,10000001,482,0123456789abcdef0123456789abcdef";
 
 test("中断钩子：注册后能落盘，没注册也不炸", () => {

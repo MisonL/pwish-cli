@@ -79,7 +79,6 @@ test("collectInputs 返回绝对路径，便于后续按名与去重", () => {
 
 test("numberFlag 拒绝非数字/越界/非整数，避免 NaN 传到下游", async () => {
   const { numberFlag } = await import("../src/cli.js");
-  const { UserError } = await import("../src/config.js");
 
   assert.equal(numberFlag(undefined, { flag: "--x", fallback: 7 }), 7);
   assert.equal(numberFlag("3", { flag: "--x" }), 3);

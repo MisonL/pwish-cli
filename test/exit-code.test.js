@@ -119,11 +119,9 @@ test("download 找不到时给出保留期提示，退出码 1", async () => {
 });
 
 test("--json 模式下错误也输出机器可读 JSON（stdout），退出码不变", async () => {
-  const { spawnSync } = await import("node:child_process");
   const fs = await import("node:fs");
   const os = await import("node:os");
   const path = await import("node:path");
-  const bin = path.join(import.meta.dirname, "..", "bin", "pwish.js");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-jsonerr-"));
   try {
     const api = await startEmptyApi();

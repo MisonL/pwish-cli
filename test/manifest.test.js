@@ -53,7 +53,7 @@ test("分流：已处理的进 already，新的进 pending，stat 失败不抛",
 });
 
 test("清单条目有上限，超出按时间砍最旧的", (t) => {
-  const dir = tmp(t);
+  tmp(t); // 只为把临时配置目录准备好（用例不直接用它）
   const m = { version: 1, done: {} };
   for (let i = 0; i < 5005; i += 1) m.done[`k${i}`] = { at: new Date(1700000000000 + i).toISOString() };
   recordDone(m, "newest", { tool: "x", file: "/x" });

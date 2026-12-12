@@ -920,7 +920,8 @@ async function cmdTool(name, args) {
   // 单图同样体检：0 字节直接拦，魔数不认识只提醒
   precheckImages(imageList.length ? imageList : [image]);
 
-  const opts = toolOptions(name, args, image);
+  // 提前跑一遍参数校验（返回值这里用不上）：--dry-run 也要在展示计划前拦下非法参数
+  toolOptions(name, args, image);
   if (name === "whitebg") {
     if (imageList.length !== 2) {
       throw new UserError(

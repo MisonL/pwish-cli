@@ -17,12 +17,16 @@ const version = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf
 
 // 1) CHANGELOG 必须有当前版本的段落，且不能只有空行
 const changelog = fs.readFileSync(path.join(ROOT, "CHANGELOG.md"), "utf8");
-const sectionMatch = changelog.match(new RegExp(`^## \\[${version.replace(/\./g, "\\.")}\\][^\\n]*$`, "m"));
-if (!sectionMatch) {
+// 不把版本号插进正则：拼正则就要处理转义，漏一个字符就是静默失配。逐行比对更直白
+const lines = changelog.split("\n");
+const heading = `## [${version}]`;
+const at = lines.findIndex((l) => l.startsWith(heading));
+if (at === -1) {
   problems.push(`CHANGELOG.md 缺少 ${version} 的段落（发布前必须写清楚改了什么）`);
 } else {
-  const after = changelog.slice(sectionMatch.index + sectionMatch[0].length);
-  const body = after.split(/^## /m)[0].trim();
+  const rest = lines.slice(at + 1);
+  const end = rest.findIndex((l) => l.startsWith("## "));
+  const body = (end === -1 ? rest : rest.slice(0, end)).join("\n").trim();
   if (!body) problems.push(`CHANGELOG.md 的 ${version} 段落是空的`);
 }
 
