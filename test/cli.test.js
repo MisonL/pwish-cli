@@ -11,15 +11,19 @@ test("`-o ~` 展开成家目录，不在当前目录建字面 `~`", async (t) =>
   const { ensureOutDir, expandHome } = await import("../src/cli.js");
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "pw-home-"));
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "pw-cwd-"));
-  const savedHome = process.env.HOME;
+  // os.homedir() 在 POSIX 读 HOME、在 Windows 读 USERPROFILE：两个都要设，
+  // 否则 Windows 上会往真实的家目录里写（CI 里就是这么红的）
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   const savedCwd = process.cwd();
   t.after(() => {
-    process.env.HOME = savedHome;
+    process.env.HOME = saved.HOME;
+    process.env.USERPROFILE = saved.USERPROFILE;
     process.chdir(savedCwd);
     fs.rmSync(home, { recursive: true, force: true });
     fs.rmSync(cwd, { recursive: true, force: true });
   });
   process.env.HOME = home;
+  process.env.USERPROFILE = home;
   process.chdir(cwd);
 
   assert.equal(expandHome("~"), home);
