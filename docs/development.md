@@ -1,7 +1,7 @@
 # 开发与测试
 
 ```bash
-npm run verify   # = check + format:check + test + pack:size（与 CI 四步一致）
+npm run verify   # = check + format:check + test + pack:check（与 CI 四步一致）
 npm run check    # 自检：语法 / 未使用 import / 硬编码凭证 / 输出层规范
 npm test         # node --test，471 个用例
 npm run test:watch
@@ -41,7 +41,7 @@ OAuth 形态的一次性授权码、同源/Host 防护、跨进程原子落盘�
 | `src/cli.js` | 命令路由与业务编排 |
 | `scripts/check.js` | 零依赖静态自检 |
 | `scripts/format-check.js` | 行宽、缩进、行尾、末尾换行（含 `docs/` 与 `AGENTS.md`） |
-| `scripts/pack-size.js` | 包体积上限守卫 + README「包约 N kB」一致性 |
+| `scripts/pack-check.js` | 发布包守卫：体积上限、README「包约 N kB」一致性，以及**按 npm 的 files 清单拼出的产物能不能跑**（version / help --json / skill 安装 / 无 token 的纯 JSON 失败路径） |
 
 `.github/workflows/codeql.yml` 跑 JS/TS 的 security-and-quality 规则集（push / PR / 每周一次）。
 **处理规矩**：`src/` 与 `scripts/` 的告警要么修掉、要么在告警页按「误报」写明技术理由；

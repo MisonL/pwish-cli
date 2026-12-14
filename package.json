@@ -1,6 +1,6 @@
 {
   "name": "pwish-cli",
-  "version": "0.34.49",
+  "version": "0.34.50",
   "description": "佐糖 AI 设计师（picwish.cn）命令行工具：一句话出电商图、商品图成套出图，自动下载结果",
   "type": "module",
   "bin": {
@@ -22,11 +22,11 @@
     "test": "node --import ./test/setup.js --test --test-timeout=120000",
     "test:watch": "node --import ./test/setup.js --test --watch",
     "check": "node scripts/check.js && node scripts/check-version.js",
-    "verify": "npm run check && npm run format:check && npm test && npm run pack:size",
+    "verify": "npm run check && npm run format:check && npm test && npm run pack:check",
     "prepublishOnly": "npm run verify",
     "release": "npm run verify",
     "format:check": "node scripts/format-check.js",
-    "pack:size": "node scripts/pack-size.js"
+    "pack:check": "node scripts/pack-check.js"
   },
   "license": "MIT",
   "keywords": [

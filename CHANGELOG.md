@@ -5,6 +5,26 @@
 
 更早的版本（0.1.0 – 0.23.2）在 [CHANGELOG-archive.md](./CHANGELOG-archive.md)，保留完整历史但不进 npm 包（当前版本记录已占包体积的一半以上）。
 
+## [0.34.50] - 2026-12-14
+
+### Changed
+
+- **两个发布包门禁合并成一个 `scripts/pack-check.js`**：`pack-size.js` 只量体积，
+  而冒烟检查只在 CI 的 bash 步骤里（本地 `npm run verify` 跑不到，Windows 也跑不到）。
+  现在一次 `npm pack --dry-run --json` 拿到体积和 `files` 白名单，三件事一起做：
+  1. 体积上限与 README「包约 N kB」一致性
+  2. **按 npm 的清单拼出一个包再跑**：`--version`、`help --json`（命令目录与退出码表在不在）、
+     `skill --showpath` 与 `skill --install`（`files` 漏掉 `skill/` 会静默发出坏包，
+     而 skill 文档测试读的是仓库副本、照样绿）
+  3. 无 token 时 `whoami --json` 必须退 3 且 stdout 是纯 JSON
+- CI 里手写的打包冒烟步骤删掉，两个 job 都改成 `npm run pack:check`——一处维护，
+  Windows 也真正跑到（不再依赖 `tar`/POSIX 权限位）
+
+### Added
+
+- `SECURITY.md`：报告渠道、这个 CLI 经手什么凭据、已知的设计取舍（`--token` 会出现在 `ps`、
+  本机回环服务的同机边界等），以及支持范围
+
 ## [0.34.49] - 2026-12-14
 
 弃用面复查：把所有命令在无登录态下跑了一遍，并逐个检查 `--json` 输出的纯度。
