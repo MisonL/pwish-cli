@@ -284,8 +284,12 @@ pwish queue                       # 服务端队列状态
 
 ## 5. 出错怎么办
 
+退出码速查：`0` 成功 · `1` 任务/接口失败 · `2` 用法或参数错 · `3` 未登录/登录过期 ·
+`4` 预留入口未实现 · **`5` 额度不足（算粒/免费次数）** · `7` 部分成功 · `130`/`143` 被中断。
+
 | 现象 / 错误码 | 处理 |
 |---|---|
+| **退出码 5**（`CREDIT_NOT_ENOUGH` / `DAILY_LIMIT_EXCEEDED` / `QUOTA_EXCEEDED`） | **换参数重试不会变好**：要么换便宜模型/减少张数，要么让用户充值。看到 5 就别原样重跑 |
 | `CREDIT_NOT_ENOUGH` | 算粒不足。减少张数/换便宜模型（`gpt-image-2`、`nano-banana-2-lite`），或让用户充值 |
 | `DAILY_LIMIT_EXCEEDED` | 今日免费额度用完，换模型或升级会员。**不要替用户承诺「明天就恢复」**——回补规则以站点为准 |
 | `INVALID_WORDS` / `IMAGE_POLICY_VIOLATION` | 提示词/图片违规。**改写提示词**（去掉品牌名、真人明星、敏感词），不要原样重试 |
@@ -297,6 +301,7 @@ pwish queue                       # 服务端队列状态
 | `task` / `download` 报「未找到」 | 任务详情超过 1 小时就没了。先 `pwish history` 找会话，再 `pwish show <会话id>` 或 `pwish download <会话id>` |
 | 退出码 4 / 提示「尚未实现」 | 这是预留入口（`video` / `shadow` / `collage` / `batch suite`）。**不要反复重试**，把提示里的替代方案转告用户；有额度可帮忙实测或提 PR |
 | `INVALID_PARAM` | 参数不对：检查 `--ratio/--size/--scenes` 取值 |
+| 错误里带「服务端要求约 N 秒后再试」 | 服务端限流要等的时间超过自动重试上限（30 秒），CLI 直接失败而不是干等。**等一会儿再跑**，别立刻重试，否则又撞限流 |
 | 任何错误 + `--json` | 失败时 stdout 仍是 `{"error":{"code","message"}}`，可直接解析；人看的提示在 stderr |
 | `task` / `download` 报「未找到」但刚登录过 | 先确认不是登录失效：token 过期现在会明确报 `UNAUTHORIZED`，不会伪装成「任务已过期」 |
 

@@ -119,3 +119,26 @@ test("来源提示有长度预算，且长目录名不会把原文件名挤掉",
     assert.ok(hint.length <= 29, `提示太长会把原文件名挤掉：${hint.length}`);
   }
 });
+
+test("skill --json 输出纯 JSON（不能把帮助文本打到 stdout）", async (t) => {
+  // 硬约束：--json 时 stdout 只能是 JSON。以前默认分支直接 say 帮助，脚本 JSON.parse 会炸
+  const { main } = await import("../src/cli.js");
+  const chunks = [];
+  const orig = process.stdout.write.bind(process.stdout);
+  process.stdout.write = (c) => {
+    chunks.push(String(c));
+    return true;
+  };
+  let code;
+  try {
+    code = await main(["skill", "--json"]);
+  } finally {
+    process.stdout.write = orig;
+  }
+  assert.equal(code, 0);
+  const parsed = JSON.parse(chunks.join(""));
+  assert.equal(parsed.name, "pwish");
+  assert.ok(parsed.builtin.endsWith("SKILL.md"));
+  assert.ok(parsed.installTarget.endsWith("SKILL.md"));
+  assert.equal(typeof parsed.installed, "boolean");
+});

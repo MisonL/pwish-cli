@@ -546,6 +546,20 @@ function cmdSkill(args) {
     return 0;
   }
 
+  if (args.flags.json) {
+    // --json 时 stdout 只能是 JSON：这里以前直接打帮助文本，脚本 JSON.parse 会炸
+    return (
+      json({
+        name: "pwish",
+        version: require("../package.json").version,
+        builtin,
+        installTarget: target,
+        installed: fs.existsSync(target),
+        actions: ["--install", "--install --dir ROOT", "--showpath", "--print"],
+      }),
+      0
+    );
+  }
   say(`${cyan}agent skill 安装${reset}`);
   say(`  pwish skill --install           安装到 ${target}`);
   say(`  pwish skill --install --dir ROOT 安装到 ROOT/pwish（ROOT 为技能根目录）`);
