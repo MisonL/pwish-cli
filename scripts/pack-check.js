@@ -92,7 +92,12 @@ if (!listed.length) {
   console.error("✗ npm 没给出文件清单，无法验证产物");
   process.exit(1);
 }
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pw-pack-check-"));
+let tmp = null;
+// 失败必须走异常：在 try 里 process.exit 会跳过 finally，每失败一次就往临时目录里
+// 留一个 576 KB 的包副本（变异验证时踩到）
+const fail = (msg) => {
+  throw new Error(String(msg).replace(/^✗\s*/, ""));
+};
 const run = (args, opts = {}) =>
   spawnSync(process.execPath, args, {
     cwd: tmp,
@@ -110,6 +115,7 @@ const run = (args, opts = {}) =>
     ...opts,
   });
 
+tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pw-pack-check-"));
 try {
   for (const f of listed) {
     const to = path.join(tmp, "package", f.path);
@@ -119,13 +125,11 @@ try {
   }
   const entry = path.join(tmp, "package", "bin", "pwish.js");
   if (!fs.existsSync(entry)) {
-    console.error("✗ 产物里没有 bin/pwish.js（files 白名单漏了？）");
-    process.exit(1);
+    fail("✗ 产物里没有 bin/pwish.js（files 白名单漏了？）");
   }
   const version = run([entry, "--version"]);
   if (version.status !== 0 || version.stdout.trim() !== `pwish ${pkg.version}`) {
-    console.error(`✗ 产物跑不起来或版本不对：${(version.stderr || version.stdout || "").trim().slice(0, 200)}`);
-    process.exit(1);
+    fail(`✗ 产物跑不起来或版本不对：${(version.stderr || version.stdout || "").trim().slice(0, 200)}`);
   }
   // help --json 真的解析一次：能拿到命令目录与退出码表，说明模块没少
   const help = run([entry, "help", "--json"]);
@@ -133,27 +137,23 @@ try {
   try {
     parsed = JSON.parse(help.stdout);
   } catch {
-    console.error(`✗ 产物的 help --json 不是纯 JSON：${(help.stdout || "").slice(0, 120)}`);
-    process.exit(1);
+    fail(`✗ 产物的 help --json 不是纯 JSON：${(help.stdout || "").slice(0, 120)}`);
   }
   if (!Array.isArray(parsed.commands) || parsed.commands.length < 20 || parsed.exitCodes?.["5"] === undefined) {
-    console.error("✗ 产物里的命令目录或退出码表不对");
-    process.exit(1);
+    fail("✗ 产物里的命令目录或退出码表不对");
   }
   // skill 文件必须真的在包里：以前 files 漏掉 skill/ 会静默发出坏包，
   // 而 skill 文档测试读的是仓库副本，照样绿
   const show = run([entry, "skill", "--showpath"]);
   const skillPath = (show.stdout || "").trim();
   if (show.status !== 0 || !skillPath.endsWith("SKILL.md") || !fs.existsSync(skillPath)) {
-    console.error(`✗ 产物里找不到内置 skill：${skillPath || "(空)"}`);
-    process.exit(1);
+    fail(`✗ 产物里找不到内置 skill：${skillPath || "(空)"}`);
   }
   const installDir = path.join(tmp, "skills");
   const installed = run([entry, "skill", "--install", "--dir", installDir]);
   const target = path.join(installDir, "pwish", "SKILL.md");
   if (installed.status !== 0 || !fs.existsSync(target) || fs.statSync(target).size < 1000) {
-    console.error(`✗ 产物里的 skill 装不出来：${(installed.stderr || "").trim().slice(0, 200)}`);
-    process.exit(1);
+    fail(`✗ 产物里的 skill 装不出来：${(installed.stderr || "").trim().slice(0, 200)}`);
   }
 
   // 失败路径也要是纯 JSON：无 token 时 whoami 必须退 3 且 stdout 可解析
@@ -162,16 +162,17 @@ try {
   try {
     err = JSON.parse(denied.stdout);
   } catch {
-    console.error(`✗ 产物的失败路径不是纯 JSON：${(denied.stdout || "").slice(0, 120)}`);
-    process.exit(1);
+    fail(`✗ 产物的失败路径不是纯 JSON：${(denied.stdout || "").slice(0, 120)}`);
   }
   if (denied.status !== 3 || err?.error?.code !== "NO_TOKEN") {
-    console.error(`✗ 无 token 时 whoami 表现不对：退出码 ${denied.status}，code ${err?.error?.code}`);
-    process.exit(1);
+    fail(`✗ 无 token 时 whoami 表现不对：退出码 ${denied.status}，code ${err?.error?.code}`);
   }
   console.log(
     `✓ 包体积 ${kb} kB（上限 ${LIMIT_KB} kB，README 数字一致）｜产物冒烟通过（${listed.length} 个文件：version / help / skill / 失败路径）`,
   );
+} catch (err) {
+  console.error(`✗ ${err.message}`);
+  process.exitCode = 1;
 } finally {
-  fs.rmSync(tmp, { recursive: true, force: true });
+  if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
 }
