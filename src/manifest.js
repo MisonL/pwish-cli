@@ -158,17 +158,31 @@ export function inputFingerprint(file, tool) {
  *
  * 查找时两个都认：换实现不会让已存的记录失效，用户不会因为升级就重跑一遍重复扣额度。
  */
+/**
+ * 由真实路径变体拼出指纹键（纯函数，便于直接测 null/重复这两种边界）。
+ *
+ * `realpathOf` 失败会给出 null，绝不能拼进键：那会让所有失败的文件共用一个
+ * `tool|null|size|mtime`，同大小的文件互相冒认「已处理」，--skip-existing 下静默不出图。
+ */
+export function fingerprintKeys(tool, st, paths) {
+  const real = (paths || []).filter((p) => typeof p === "string" && p !== "");
+  if (!real.length) throw new Error("无法解析真实路径");
+  const tail = `|${st.size}|${Math.round(st.mtimeMs)}`;
+  return [...new Set(real)].map((p) => `${tool}|${p}${tail}`);
+}
+
 export function inputFingerprints(file, tool) {
   const st = fs.statSync(file);
+  // realpath 失败（权限、不支持的挂载）时 realpathOf 返回 null：绝不能把它拼进键，
+  // 否则所有失败的文件都退化成同一个 `tool|null|size|mtime`，同大小的文件互相冒认
+  // 「已处理」，--skip-existing 下会静默不出图
   const paths = [realpathOf(file)];
   try {
-    const plain = fs.realpathSync(file);
-    if (!paths.includes(plain)) paths.push(plain);
+    paths.push(fs.realpathSync(file));
   } catch {
     /* 老 realpath 失败就只用主键 */
   }
-  const tail = `|${st.size}|${Math.round(st.mtimeMs)}`;
-  return paths.map((p) => `${tool}|${p}${tail}`);
+  return fingerprintKeys(tool, st, paths);
 }
 
 /** 读清单；不存在、损坏、结构不对都当成空清单——它只是加速器，不是事实来源。 */

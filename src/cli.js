@@ -1114,7 +1114,9 @@ export function batchNameHints(inputs) {
     const parents = group.map((f) => path.basename(path.dirname(f)));
     const dupParent = parents.some((p, i) => parents.indexOf(p) !== i);
     group.forEach((f, i) => {
-      hints.set(f, dupParent ? `${parents[i]}-${createHash("sha256").update(f).digest("hex").slice(0, 4)}` : parents[i]);
+      // 提示段加长度预算：目录名可能有 255 字节，超长会把原文件名挤掉（fitName 是前裁）
+      const hint = parents[i].slice(0, 24);
+      hints.set(f, dupParent ? `${hint}-${createHash("sha256").update(f).digest("hex").slice(0, 4)}` : hint);
     });
   }
   return hints;
@@ -1195,7 +1197,7 @@ async function cmdBatch(args) {
       /* stat 失败的文件后面会被正常校验拦下 */
     }
   }
-  const batchHints = batchNameHints(inputs);
+
   if (args.flags["skip-existing"]) {
     const split = splitByManifest(inputs, name, manifest);
     alreadyDone = split.already;
@@ -1266,6 +1268,9 @@ async function cmdBatch(args) {
     progress(`${tool.label} ${finished.length}/${inputs.length} · 成功 ${okCount} · 失败 ${finished.length - okCount}${tail}`);
   };
 
+  // 提示要按**本轮真正要处理**的集合算：撞名的另一个文件被 --skip-existing 跳过时，
+  // 这个文件就不该再带父目录段（否则同一张图两次运行的输出名不一样）
+  const batchHints = batchNameHints(inputs);
   const worker = async () => {
     while (!stopped && cursor < inputs.length) {
       const index = cursor++;

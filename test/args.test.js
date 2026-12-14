@@ -184,3 +184,9 @@ test("重复的取值选项会被记下来（语义仍是后者生效，命令�
   assert.deepEqual(parseArgs(["gen", "一只猫", "-n", "2"]).repeated, []);
   assert.deepEqual(parseArgs(["--concurrency=2", "--concurrency=3"]).repeated, ["concurrency"]);
 });
+
+test("布尔开关重复也给提示；--json=0 --json 这种覆盖要能被发现", () => {
+  assert.deepEqual(parseArgs(["--json=0", "--json"]).repeated, ["json"]);
+  assert.deepEqual(parseArgs(["gen", "x", "--force", "--force"]).repeated, ["force"]);
+  assert.deepEqual(parseArgs(["gen", "x", "--dry-run"]).repeated, []);
+});

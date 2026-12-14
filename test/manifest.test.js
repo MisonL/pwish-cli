@@ -280,3 +280,23 @@ test("换 realpath 实现后，老清单里的指纹仍然命中（不重复扣�
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("realpath 失败时不能把 null 拼进指纹（否则同大小的文件互相冒认）", async () => {
+  // realpathOf 失败返回 null；以前直接拼进键，所有失败的文件都变成
+  // `tool|null|size|mtime`，同大小的文件会被当成「已处理」，--skip-existing 下静默不出图
+  const { fingerprintHit } = await import("../src/manifest.js");
+  // 用真实的失败路径验证：mock 不了 fs，就看代码在拿不到真实路径时抛错而不是产出 null 键
+  const { inputFingerprints } = await import("../src/manifest.js");
+  assert.throws(
+    () => inputFingerprints("/definitely/not/here.png", "cutout"),
+    /ENOENT|no such file/i,
+    "不存在的文件应当抛错，交给上层按正常校验处理",
+  );
+  // 直接测拼接逻辑：realpath 全失败时必须抛错，而不是产出一个共享的 null 键
+  const { fingerprintKeys } = await import("../src/manifest.js");
+  const st = { size: 7, mtimeMs: 1000 };
+  assert.throws(() => fingerprintKeys("cutout", st, [null]), /无法解析真实路径/);
+  assert.throws(() => fingerprintKeys("cutout", st, [null, ""]), /无法解析真实路径/);
+  assert.deepEqual(fingerprintKeys("cutout", st, [null, "/x/a.png"]), ["cutout|/x/a.png|7|1000"]);
+  assert.deepEqual(fingerprintKeys("cutout", st, ["/x/a.png", "/x/a.png"]), ["cutout|/x/a.png|7|1000"], "重复变体只留一条");
+});

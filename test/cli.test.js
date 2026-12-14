@@ -110,3 +110,12 @@ test("批内同名文件：输出名带来源提示，避免分不清是哪张",
   assert.equal(m3.get("/x/a.png"), "x");
   assert.equal(m3.get("/x/sub/a.png"), "sub");
 });
+
+test("来源提示有长度预算，且长目录名不会把原文件名挤掉", async () => {
+  const { batchNameHints } = await import("../src/cli.js");
+  const longDir = "很长".repeat(40); // 80 个汉字
+  const m = batchNameHints([`/root/${longDir}/a.png`, `/root/${longDir}b/a.png`]);
+  for (const hint of m.values()) {
+    assert.ok(hint.length <= 29, `提示太长会把原文件名挤掉：${hint.length}`);
+  }
+});

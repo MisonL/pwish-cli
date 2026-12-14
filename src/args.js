@@ -87,6 +87,7 @@ export function parseArgs(argv) {
       const inline = eq === -1 ? undefined : arg.slice(eq + 1);
       const key = canonical(rawKey.trim());
       if (inline !== undefined && BOOLEAN_FLAGS.has(key)) {
+        if (args.flags[key] !== undefined) args.repeated.push(key);
         args.flags[key] = toBool(inline);
       } else if (inline !== undefined) {
         // `--dryrun=true` 这类拼错的选项以前会被静默收下：用户以为在预演，实际会真跑
@@ -99,6 +100,7 @@ export function parseArgs(argv) {
           args.flags[key] = inline;
         }
       } else if (BOOLEAN_FLAGS.has(key)) {
+        if (args.flags[key] !== undefined) args.repeated.push(key);
         args.flags[key] = true;
       } else if (VALUE_FLAGS.has(key)) {
         const { value, consumed } = takeValue(key, undefined, idx);
@@ -133,6 +135,7 @@ export function parseArgs(argv) {
         }
         idx += consumed;
       } else if (BOOLEAN_FLAGS.has(key)) {
+        if (args.flags[key] !== undefined) args.repeated.push(key);
         args.flags[key] = true;
       } else {
         throw new UserError(`未知选项 -${arg.slice(1)}。用 pwish help 查看支持的选项`, "UNKNOWN_FLAG");
