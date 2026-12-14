@@ -243,3 +243,13 @@ test("两个进程各带 5000 条合并后仍不超过上限", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Windows 上 `out.` 与 `out` 必须算同一个键（尾点/尾空格会被系统吃掉）", async () => {
+  // Windows 建目录时静默去掉每段结尾的点和空格：`-o out.` 首次写清单用带点的键，
+  // 目录建好之后 realpath 回来是不带点的键 → --skip-existing 失效一次、重跑重复扣额度
+  const { normalizeWin32Path } = await import("../src/manifest.js");
+  assert.equal(normalizeWin32Path("C:\\out."), normalizeWin32Path("C:\\out"), "尾点要归一");
+  assert.equal(normalizeWin32Path("C:\\out "), normalizeWin32Path("C:\\out"), "尾空格要归一");
+  assert.equal(normalizeWin32Path("C:\\Out\\Sub. "), "c:\\out\\sub", "每段都要归一，且大小写不敏感");
+  assert.equal(normalizeWin32Path("C:\\out\\a."), "c:\\out\\a");
+});

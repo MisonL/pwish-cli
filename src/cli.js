@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { parseArgs, readStdin } from "./args.js";
 import { scrubText } from "./redact.js";
+import { displayName } from "./output.js";
 // 工具的 run 函数已随 TOOLS 表迁到 registry.js，这里只留结果解析需要的辅助
 import { resultUrls, TARGET_ASPECT, TRANSLATE_LANGS } from "./tools.js";
 import {
@@ -626,7 +627,7 @@ export function precheckImages(files) {
   const fatal = [];
   const warnings = [];
   for (const file of files) {
-    const name = path.basename(file);
+    const name = displayName(path.basename(file));
     let size = 0;
     try {
       const st = fs.statSync(file);
@@ -822,8 +823,21 @@ export function isRetryableDownloadError(err) {
  * 之前 `-o` 指向不可写目录或普通文件时，要等图生成完下载失败才发现——
  * 用户花了额度，只拿到一句 EACCES。
  */
+/**
+ * 展开开头的 `~` / `~/`。
+ *
+ * shell 只在**不加引号**时展开波浪号，`-o "~/图"` 传进来的就是字面的 `~`，
+ * 以前直接 path.resolve 会在当前目录下建出一个名为 `~` 的目录——用户以为写进了家目录。
+ */
+export function expandHome(input) {
+  const raw = String(input);
+  if (raw === "~") return os.homedir();
+  if (raw.startsWith("~/") || raw.startsWith("~\\")) return path.join(os.homedir(), raw.slice(2));
+  return raw; // `~user` 这种不展开：解析它要么猜错、要么去读 /etc/passwd
+}
+
 export function ensureOutDir(dir) {
-  const abs = path.resolve(dir);
+  const abs = path.resolve(expandHome(dir));
   try {
     fs.mkdirSync(abs, { recursive: true });
   } catch (err) {
@@ -842,7 +856,7 @@ export function ensureOutDir(dir) {
 
 /** 解析输出目录；需要落盘时顺带验证可写。 */
 function resolveOutDir(args, { willDownload = true } = {}) {
-  const dir = args.flags.out || args.flags.o || loadConfig().outDir;
+  const dir = expandHome(args.flags.out || args.flags.o || loadConfig().outDir);
   return willDownload ? ensureOutDir(dir) : dir;
 }
 
@@ -853,7 +867,7 @@ async function runToolOnce(client, name, image, args, { quiet = false, outDir: p
   const outDir = presetOutDir || resolveOutDir(args, { willDownload: !args.flags["no-download"] });
   const opts = toolOptions(name, args, image);
 
-  if (!quiet) log(`${dim}${tool.label}：${path.basename(image)}`);
+  if (!quiet) log(`${dim}${tool.label}：${displayName(path.basename(image))}`);
   // 单图工具以前等待期间**一句话都不打**：几十秒到几分钟的黑屏，
   // 人和 agent 都只能猜是不是卡住了。这里补上和 gen 一致的进度输出。
   // 传 onProgress 而不是闭包进 tools：输出层不该被塞进纯客户端逻辑。
@@ -937,7 +951,7 @@ async function cmdTool(name, args) {
     // dry-run 对着不可写的 -o 照样说「计划 OK」
     if (!args.flags["no-download"]) resolveOutDir(args);
     return showPlan({
-      action: `${tool.label} ${path.basename(image)}`,
+      action: `${tool.label} ${displayName(path.basename(image))}`,
       steps: 1,
       quota: await readQuota(client),
       kind: "tool",
@@ -1036,6 +1050,7 @@ export function collectInputs(parts) {
     if (!fs.existsSync(part)) throw new UserError(`路径不存在：${part}\n检查路径，或用 ls 确认目录在`, "NO_FILE");
     const stat = fs.statSync(part);
     if (stat.isDirectory()) {
+      const skippedLinks = [];
       for (const name of fs.readdirSync(part).sort()) {
         const abs = path.join(part, name);
         // 断链符号链接 / OneDrive 占位文件 stat 会抛 ENOENT：跳过它，不要让整批失败
@@ -1045,7 +1060,22 @@ export function collectInputs(parts) {
         } catch {
           isFile = false;
         }
-        if (isFile && IMAGE_EXT.test(name)) push(abs);
+        if (isFile && IMAGE_EXT.test(name)) {
+          push(abs);
+          continue;
+        }
+        // 指向目录的软链：只扫一层的话，链接进去的图会被静默跳过——用户以为全处理了。
+        // 不自动跟进去（可能成环，也可能扫到 / 上去），但要明说跳过了哪些
+        try {
+          if (fs.lstatSync(abs).isSymbolicLink()) skippedLinks.push(name);
+        } catch {
+          /* 拿不到 lstat 就算了 */
+        }
+      }
+      if (skippedLinks.length) {
+        const shown = skippedLinks.slice(0, 3).join("、");
+        const more = skippedLinks.length > 3 ? ` 等 ${skippedLinks.length} 个` : "";
+        log(`${yellow}! 跳过软链目录（里面的图片不会处理）：${shown}${more}${reset}`);
       }
     } else {
       push(part);
@@ -1203,7 +1233,7 @@ async function cmdBatch(args) {
     while (!stopped && cursor < inputs.length) {
       const index = cursor++;
       const file = inputs[index];
-      const label = `[${index + 1}/${inputs.length}] ${path.basename(file)}`;
+      const label = `[${index + 1}/${inputs.length}] ${displayName(path.basename(file))}`;
       try {
         log(`${dim}${label} ${tool.label}…${reset}`);
         const out = await runToolOnce(client, name, file, args, { quiet: true, outDir: batchOutDir });
@@ -1578,7 +1608,7 @@ async function cmdGenBatch(args) {
     while (!stopped && cursor < workInputs.length) {
       const index = cursor++;
       const image = workInputs[index];
-      const label = `[${index + 1}/${workInputs.length}] ${path.basename(image)}`;
+      const label = `[${index + 1}/${workInputs.length}] ${displayName(path.basename(image))}`;
       try {
         log(`${dim}${label} 生成中…${reset}`);
         const out = await runGenOnce(client, {

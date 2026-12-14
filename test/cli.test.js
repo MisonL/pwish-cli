@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+
+test("`-o ~` 展开成家目录，不在当前目录建字面 `~`", async (t) => {
+  // shell 只在没加引号时展开波浪号；`-o "~/图"` 传进来就是字面的 ~，
+  // 以前 path.resolve 会在 cwd 下建出一个叫 ~ 的目录
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { ensureOutDir, expandHome } = await import("../src/cli.js");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "pw-home-"));
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "pw-cwd-"));
+  const savedHome = process.env.HOME;
+  const savedCwd = process.cwd();
+  t.after(() => {
+    process.env.HOME = savedHome;
+    process.chdir(savedCwd);
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+  process.env.HOME = home;
+  process.chdir(cwd);
+
+  assert.equal(expandHome("~"), home);
+  assert.equal(expandHome("~/图"), path.join(home, "图"));
+  assert.equal(expandHome("~someone/x"), "~someone/x", "~user 不展开");
+
+  const abs = ensureOutDir("~/图");
+  assert.equal(abs, path.join(home, "图"), `要落到家目录，实际 ${abs}`);
+  assert.ok(!fs.existsSync(path.join(cwd, "~")), "不该在 cwd 建出字面 ~ 目录");
+});
+
+test("目录里的软链目录不会被静默吞掉：跳过要有提示", async (t) => {
+  // 只扫一层时，软链指向的目录里的图会被跳过；用户看到「处理了 1 张」以为全做了
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { collectInputs } = await import("../src/cli.js");
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "pw-lnk-"));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const real = path.join(base, "real");
+  fs.mkdirSync(real);
+  fs.writeFileSync(path.join(real, "in-link.png"), "x");
+  const scan = path.join(base, "scan");
+  fs.mkdirSync(scan);
+  fs.writeFileSync(path.join(scan, "direct.png"), "x");
+  try {
+    fs.symlinkSync(real, path.join(scan, "link-dir"), "dir");
+  } catch {
+    t.skip("该平台不允许建软链");
+    return;
+  }
+
+  const chunks = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (c) => {
+    chunks.push(String(c));
+    return true;
+  };
+  let files;
+  try {
+    files = collectInputs([scan]);
+  } finally {
+    process.stderr.write = orig;
+  }
+  assert.deepEqual(
+    files.map((f) => path.basename(f)),
+    ["direct.png"],
+    "软链目录里的图不在本批里（不自动跟进）",
+  );
+  const text = chunks.join("");
+  assert.match(text, /跳过软链目录/, `必须明说跳过了什么，实际输出：${text}`);
+  assert.match(text, /link-dir/);
+});
+
+test("文件名里有换行/制表符时，进度行不会被拆开", async (t) => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { displayName } = await import("../src/output.js");
+  assert.equal(displayName("a\nb.png"), "a b.png");
+  assert.equal(displayName("a\tb\r\nc.png"), "a b c.png");
+
+  // 批量的 --dry-run 也要先建 client（未登录直接退 3），所以这里用源码形状守卫：
+  // 进度行与计划行必须过 displayName，否则换个地方忘了洗就又会被拆开
+  const src = fs.readFileSync(new URL("../src/cli.js", import.meta.url), "utf8");
+  for (const anchor of ["[${index + 1}/${inputs.length}]", "[${index + 1}/${workInputs.length}]", "action: `${tool.label"]) {
+    const at = src.indexOf(anchor);
+    assert.notEqual(at, -1, `找不到锚点 ${anchor}`);
+    const line = src.slice(at, src.indexOf("\n", at));
+    assert.match(line, /displayName\(/, `这处打印没洗控制字符：${line.trim()}`);
+  }
+});

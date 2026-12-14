@@ -59,7 +59,8 @@ pwish download <conversation_id> -o dir  # 按会话整体重下
 
 另外 OSS 图片 URL 本身有签名有效期（约 2 小时），拿到 URL 后尽快下载到本地。
 
-全局开关：`--json`（机器可读）、`-o/--out`（输出目录，默认 `out/`）、`--version`（版本号）、
+全局开关：`--json`（机器可读）、`-o/--out`（输出目录，默认 `out/`；开头写 `~` 或 `~/` 会展开成家目录，
+`~user` 这种**不展开**——别指望它解析别人的主目录）、`--version`（版本号）、
 `--quiet`（只输出结果行）、`--dry-run`（预估消耗，不上传不建任务）、`--force`（跳过额度预检）。
 
 命令别名：`me`=whoami、`credits`=quota、`draw`/`create`=gen、`taotu`=suite、`xiangqing`=detail、

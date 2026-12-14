@@ -60,6 +60,11 @@ function realpathOf(p) {
  * 解析成可比较的规范路径：最长存在前缀用 native realpath，剩余组件原样拼回；
  * Windows 再统一小写（路径大小写不敏感，`C:\A` 与 `c:\a` 必须算同一个键）。
  */
+/** Windows 建目录时会静默去掉每段结尾的点和空格：`out.` 和 `out` 是同一个目录。 */
+function win32Segment(seg) {
+  return seg.replace(/[. ]+$/, "").toLowerCase();
+}
+
 function canonicalPath(outDir) {
   const resolved = path.resolve(outDir);
   const rest = [];
@@ -68,13 +73,33 @@ function canonicalPath(outDir) {
     const real = realpathOf(cur);
     if (real !== null) {
       const joined = rest.length ? path.join(real, ...rest) : real;
-      return process.platform === "win32" ? joined.toLowerCase() : joined;
+      if (process.platform !== "win32") return joined;
+      // 逐段归一：realpath 出来的部分已经存在（不含尾点），剩下的组件可能带
+      const r = path.win32.parse(joined).root;
+      return [r.toLowerCase(), ...joined.slice(r.length).split(/[\\/]+/)].map((seg, i) => (i === 0 ? seg : win32Segment(seg))).join("\\");
     }
     const parent = path.dirname(cur);
-    if (parent === cur) return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+    if (parent === cur) {
+      if (process.platform !== "win32") return resolved;
+      const root = path.win32.parse(resolved).root.toLowerCase();
+      return (
+        root +
+        resolved
+          .slice(root.length)
+          .split(/[\\/]+/)
+          .map(win32Segment)
+          .join("\\")
+      );
+    }
     rest.unshift(path.basename(cur));
     cur = parent;
   }
+}
+
+/** 仅测试用：把一段路径按 Windows 规则归一（大小写 + 尾点尾空格）。 */
+export function normalizeWin32Path(p) {
+  const root = path.win32.parse(p).root;
+  return root.toLowerCase() + p.slice(root.length).split(/[\\/]+/).map(win32Segment).join("\\");
 }
 
 function manifestKey(outDir) {

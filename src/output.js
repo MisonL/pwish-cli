@@ -24,6 +24,16 @@ export function setQuiet(value) {
 }
 
 /** 进度/提示 → stderr，不污染可管道化的 stdout。 */
+/**
+ * 打印用户给的文件名之前先洗一遍控制字符。
+ *
+ * 文件名里可以有换行和制表符（POSIX 只禁 `/` 和 NUL），原样打出来会把一行进度
+ * 拆成两行、或者让 `[3/12]` 后面的名字错位。只影响显示，不影响实际路径。
+ */
+export function displayName(input) {
+  return String(input).replace(/[\r\n\t]+/g, " ");
+}
+
 export function log(msg) {
   if (quiet) return;
   // 单行进度条占着同一行，写普通日志前先抹掉它，免得两行糊在一起
