@@ -125,6 +125,8 @@ export function parseArgs(argv) {
       const inline = eq === -1 ? undefined : arg.slice(eq + 1);
       const key = canonical(rawKey.trim());
       if (inline !== undefined && BOOLEAN_FLAGS.has(key)) {
+        // 短选项带 = 的布尔分支（`-v=0 -v`）和长选项一样要能发现重复
+        if (args.flags[key] !== undefined) args.repeated.push(key);
         args.flags[key] = toBool(inline);
       } else if (VALUE_FLAGS.has(key)) {
         const { value, consumed } = takeValue(key, inline, idx);

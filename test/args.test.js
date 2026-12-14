@@ -190,3 +190,8 @@ test("布尔开关重复也给提示；--json=0 --json 这种覆盖要能被发�
   assert.deepEqual(parseArgs(["gen", "x", "--force", "--force"]).repeated, ["force"]);
   assert.deepEqual(parseArgs(["gen", "x", "--dry-run"]).repeated, []);
 });
+
+test("短选项带 = 的布尔分支也记重复（-v=0 -v）", () => {
+  assert.deepEqual(parseArgs(["-v=0", "-v"]).repeated, ["v"]);
+  assert.deepEqual(parseArgs(["-v"]).repeated, []);
+});

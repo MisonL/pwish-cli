@@ -257,7 +257,7 @@ test("Windows 上 `out.` 与 `out` 必须算同一个键（尾点/尾空格会�
 test("换 realpath 实现后，老清单里的指纹仍然命中（不重复扣额度）", async () => {
   // 主键改成 native realpath 之后，Windows 上老记录（普通 realpath、8.3 短名）会被当成新输入。
   // 查找时两个变体都认，就不用让用户为升级重跑一遍
-  const { inputFingerprints } = await import("../src/manifest.js");
+  const { inputFingerprints, fingerprintHit } = await import("../src/manifest.js");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-fp-"));
   const file = path.join(dir, "a.png");
   try {
@@ -273,8 +273,7 @@ test("换 realpath 实现后，老清单里的指纹仍然命中（不重复扣�
 
     // POSIX 上两个变体相同（上面这条等于只测了主键）；这里直接测命中判断的机制：
     // 清单里只有「另一个变体」时也必须算处理过
-    const { fingerprintHit } = await import("../src/manifest.js");
-    assert.equal(fingerprintHit({ legacy: {} }, ["primary", "legacy"]), true, "任一变体命中就算处理过");
+      assert.equal(fingerprintHit({ legacy: {} }, ["primary", "legacy"]), true, "任一变体命中就算处理过");
     assert.equal(fingerprintHit({ other: {} }, ["primary", "legacy"]), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -284,7 +283,6 @@ test("换 realpath 实现后，老清单里的指纹仍然命中（不重复扣�
 test("realpath 失败时不能把 null 拼进指纹（否则同大小的文件互相冒认）", async () => {
   // realpathOf 失败返回 null；以前直接拼进键，所有失败的文件都变成
   // `tool|null|size|mtime`，同大小的文件会被当成「已处理」，--skip-existing 下静默不出图
-  const { fingerprintHit } = await import("../src/manifest.js");
   // 用真实的失败路径验证：mock 不了 fs，就看代码在拿不到真实路径时抛错而不是产出 null 键
   const { inputFingerprints } = await import("../src/manifest.js");
   assert.throws(
