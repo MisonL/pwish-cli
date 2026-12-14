@@ -78,10 +78,8 @@ test("目录里的软链目录不会被静默吞掉：跳过要有提示", async
   assert.match(text, /link-dir/);
 });
 
-test("文件名里有换行/制表符时，进度行不会被拆开", async (t) => {
+test("文件名里有换行/制表符时，进度行不会被拆开", async () => {
   const fs = await import("node:fs");
-  const os = await import("node:os");
-  const path = await import("node:path");
   const { displayName } = await import("../src/output.js");
   assert.equal(displayName("a\nb.png"), "a b.png");
   assert.equal(displayName("a\tb\r\nc.png"), "a b c.png");
