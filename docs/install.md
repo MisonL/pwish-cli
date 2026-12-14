@@ -23,7 +23,7 @@ pwish skill --install    # 安装到 ~/.agents/skills/pwish/SKILL.md
 
 | 命令 | 作用 |
 |---|---|
-| `pwish skill` | 查看安装说明 |
+| `pwish skill` | 查看安装说明（加 `--json` 返回结构化状态：内置路径、安装目标、是否已安装） |
 | `pwish skill --install --dir <技能根目录>` | 安装到 `<技能根目录>/pwish/`（如 `--dir ~/.codex/skills`） |
 | `pwish skill --install --force` | 目标已存在且内容不同时覆盖（原文件备份为 `SKILL.md.bak`） |
 | `pwish skill --showpath` | 打印内置 skill 文件路径 |
