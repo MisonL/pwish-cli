@@ -176,3 +176,11 @@ test("--image= 与 -i 混用不会把字符串拆成字符", () => {
   const parsed = parseArgs(["--image=a.png", "-i", "b.png"]);
   assert.deepEqual(parsed.flags.image, ["a.png", "b.png"]);
 });
+
+test("重复的取值选项会被记下来（语义仍是后者生效，命令行层负责提示）", () => {
+  const a = parseArgs(["upscale", "-i", "a.png", "-i", "b.png", "-n", "2", "-n", "3"]);
+  assert.deepEqual(a.repeated, ["n"], "-i 是列表选项不算重复");
+  assert.equal(a.flags.n, "3", "取值语义不变：最后一次生效");
+  assert.deepEqual(parseArgs(["gen", "一只猫", "-n", "2"]).repeated, []);
+  assert.deepEqual(parseArgs(["--concurrency=2", "--concurrency=3"]).repeated, ["concurrency"]);
+});

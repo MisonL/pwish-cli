@@ -149,9 +149,26 @@ function migrateLegacyManifest(outDir) {
 
 /** 输入的指纹。改了内容（大小或 mtime 变）就算新输入，会重新处理。 */
 export function inputFingerprint(file, tool) {
+  return inputFingerprints(file, tool)[0];
+}
+
+/**
+ * 同一个输入可能算出的所有指纹：主键用 native realpath（Windows 上才不会退化成 8.3 短名），
+ * 另一个用普通 realpath（老版本写进清单的就是这个）。
+ *
+ * 查找时两个都认：换实现不会让已存的记录失效，用户不会因为升级就重跑一遍重复扣额度。
+ */
+export function inputFingerprints(file, tool) {
   const st = fs.statSync(file);
-  // 用真实路径：同一个文件从目录和显式路径各传一次时两条记录要能对上
-  return `${tool}|${fs.realpathSync(file)}|${st.size}|${Math.round(st.mtimeMs)}`;
+  const paths = [realpathOf(file)];
+  try {
+    const plain = fs.realpathSync(file);
+    if (!paths.includes(plain)) paths.push(plain);
+  } catch {
+    /* 老 realpath 失败就只用主键 */
+  }
+  const tail = `|${st.size}|${Math.round(st.mtimeMs)}`;
+  return paths.map((p) => `${tool}|${p}${tail}`);
 }
 
 /** 读清单；不存在、损坏、结构不对都当成空清单——它只是加速器，不是事实来源。 */
@@ -286,6 +303,17 @@ export function recordDone(manifest, key, info) {
  * 把输入分成「已处理过」和「要处理」两堆。
  * 不看磁盘上有没有输出文件——输出名带时间戳，按名字判断只会误判。
  */
+/**
+ * 清单里是否已经有这条输入。
+ *
+ * 传进来的是同一个输入的所有指纹变体（native realpath / 普通 realpath），任一命中就算处理过。
+ * 抽成单独函数是为了能直接测「老键命中」这条分支——在 POSIX 上两个变体恰好相同，
+ * 拿真实文件测不到，只有 Windows 的 8.3 短名会让它们不同。
+ */
+export function fingerprintHit(done, fingerprints) {
+  return fingerprints.some((k) => Boolean(done[k]));
+}
+
 export function splitByManifest(inputs, tool, manifest) {
   const pending = [];
   const already = [];
@@ -298,7 +326,7 @@ export function splitByManifest(inputs, tool, manifest) {
       pending.push({ file, key: null });
       continue;
     }
-    if (manifest.done[key]) already.push(file);
+    if (fingerprintHit(manifest.done, inputFingerprints(file, tool))) already.push(file);
     else pending.push({ file, key });
   }
   return { pending, already };

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { parseArgs, readStdin } from "./args.js";
@@ -860,7 +861,13 @@ function resolveOutDir(args, { willDownload = true } = {}) {
   return willDownload ? ensureOutDir(dir) : dir;
 }
 
-async function runToolOnce(client, name, image, args, { quiet = false, outDir: presetOutDir } = {}) {
+async function runToolOnce(
+  client,
+  name,
+  image,
+  args,
+  { quiet = false, outDir: presetOutDir, nameHint = "" } = {},
+) {
   const tool = TOOLS[name];
   // 批量时由调用方解析一次再传进来：每个 worker 各自 ensureOutDir 会用同一个固定名的
   // 探针文件互相 truncate/rm，虽然不会报错，但是没必要的共享写。
@@ -889,7 +896,9 @@ async function runToolOnce(client, name, image, args, { quiet = false, outDir: p
     const stamp = timestamp();
     for (const [i, url] of urls.entries()) {
       const ext = tool.ext || `.${opts.format || "png"}`;
-      const base = `${safeName(path.basename(image, path.extname(image)))}-${name}${urls.length > 1 ? `-${i + 1}` : ""}-${stamp}`;
+      const own = safeName(path.basename(image, path.extname(image)));
+      const hint = nameHint ? `-${safeName(nameHint)}` : "";
+      const base = `${own}${hint}-${name}${urls.length > 1 ? `-${i + 1}` : ""}-${stamp}`;
       try {
         saved.push(await downloadWithRetry(url, outDir, base, ext));
       } catch (err) {
@@ -1084,6 +1093,33 @@ export function collectInputs(parts) {
   return files;
 }
 
+/**
+ * 批内 basename 撞名时，给输出名准备一个「来源提示」。
+ *
+ * 原来只靠 placeUnique 的 `-1`/`-2` 区分，回看目录时分不出哪张来自哪个子目录。
+ * 规则：撞名 → 用父目录名；父目录名也撞 → 再补 4 位路径哈希。
+ *
+ * @returns {Map<string,string>} 输入路径 → 提示（未撞名的不在表里）
+ */
+export function batchNameHints(inputs) {
+  const hints = new Map();
+  const byBase = new Map();
+  for (const f of inputs) {
+    const base = path.basename(f);
+    if (!byBase.has(base)) byBase.set(base, []);
+    byBase.get(base).push(f);
+  }
+  for (const group of byBase.values()) {
+    if (group.length < 2) continue;
+    const parents = group.map((f) => path.basename(path.dirname(f)));
+    const dupParent = parents.some((p, i) => parents.indexOf(p) !== i);
+    group.forEach((f, i) => {
+      hints.set(f, dupParent ? `${parents[i]}-${createHash("sha256").update(f).digest("hex").slice(0, 4)}` : parents[i]);
+    });
+  }
+  return hints;
+}
+
 async function cmdBatch(args) {
   const name = args._[1];
   if (name === "gen") return cmdGenBatch(args);
@@ -1159,6 +1195,7 @@ async function cmdBatch(args) {
       /* stat 失败的文件后面会被正常校验拦下 */
     }
   }
+  const batchHints = batchNameHints(inputs);
   if (args.flags["skip-existing"]) {
     const split = splitByManifest(inputs, name, manifest);
     alreadyDone = split.already;
@@ -1236,7 +1273,11 @@ async function cmdBatch(args) {
       const label = `[${index + 1}/${inputs.length}] ${displayName(path.basename(file))}`;
       try {
         log(`${dim}${label} ${tool.label}…${reset}`);
-        const out = await runToolOnce(client, name, file, args, { quiet: true, outDir: batchOutDir });
+        const out = await runToolOnce(client, name, file, args, {
+          quiet: true,
+          outDir: batchOutDir,
+          nameHint: batchHints.get(file) || "",
+        });
         const downloadsFailed = out.downloadFailed || [];
         // 生成成功但一张都没落盘，不能算成功：用户脚本会以为文件拿到了
         // 生成成功但一张都没落盘不算成功；部分落盘标 partial，别在汇总里算成整条完成
@@ -2655,6 +2696,11 @@ export async function main(argv) {
     throw err;
   }
   setQuiet(args.flags.quiet || Boolean(process.env.PWISH_QUIET));
+  // 同一个选项给了多次只有最后一次生效：这是既定语义，但静默覆盖容易让人以为都传进去了
+  if (args.repeated?.length && !args.flags.quiet) {
+    const names = args.repeated.map((k) => `--${k}`).join("、");
+    log(`${yellow}! 选项 ${names} 给了多次，只有最后一次生效${reset}`);
+  }
   // 让 bin 在出错时知道要不要输出 JSON：用解析结果，不再裸扫 argv
   setJsonMode(args.flags.json);
   const cmd = args._[0] || "help";

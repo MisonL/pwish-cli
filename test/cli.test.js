@@ -94,3 +94,19 @@ test("文件名里有换行/制表符时，进度行不会被拆开", async () =
     assert.match(line, /displayName\(/, `这处打印没洗控制字符：${line.trim()}`);
   }
 });
+
+test("批内同名文件：输出名带来源提示，避免分不清是哪张", async () => {
+  const { batchNameHints } = await import("../src/cli.js");
+  // 不同子目录同名 → 用父目录名
+  const m1 = batchNameHints(["/x/sub1/a.png", "/x/sub2/a.png", "/x/sub1/b.png"]);
+  assert.equal(m1.get("/x/sub1/a.png"), "sub1");
+  assert.equal(m1.get("/x/sub2/a.png"), "sub2");
+  assert.equal(m1.get("/x/sub1/b.png"), undefined, "没撞名的不加提示");
+  // 父目录名也相同 → 再补 4 位哈希，且互不相同
+  const m2 = batchNameHints(["/x/a.png", "/y/a.png"]);
+  assert.equal(m2.size, 2);
+  // 完全同名但父目录不同 → 父目录名
+  const m3 = batchNameHints(["/x/a.png", "/x/sub/a.png"]);
+  assert.equal(m3.get("/x/a.png"), "x");
+  assert.equal(m3.get("/x/sub/a.png"), "sub");
+});

@@ -253,3 +253,30 @@ test("Windows 上 `out.` 与 `out` 必须算同一个键（尾点/尾空格会�
   assert.equal(normalizeWin32Path("C:\\Out\\Sub. "), "c:\\out\\sub", "每段都要归一，且大小写不敏感");
   assert.equal(normalizeWin32Path("C:\\out\\a."), "c:\\out\\a");
 });
+
+test("换 realpath 实现后，老清单里的指纹仍然命中（不重复扣额度）", async () => {
+  // 主键改成 native realpath 之后，Windows 上老记录（普通 realpath、8.3 短名）会被当成新输入。
+  // 查找时两个变体都认，就不用让用户为升级重跑一遍
+  const { inputFingerprints } = await import("../src/manifest.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-fp-"));
+  const file = path.join(dir, "a.png");
+  try {
+    fs.writeFileSync(file, "x");
+    const fps = inputFingerprints(file, "cutout");
+    assert.ok(fps.length >= 1);
+    // 用「最后那个变体」（模拟老版本写的键）造清单，应当被认成已处理
+    const legacy = fps[fps.length - 1];
+    const manifest = { version: 1, done: { [legacy]: { at: new Date().toISOString() } } };
+    const split = splitByManifest([file], "cutout", manifest);
+    assert.equal(split.already.length, 1, "老键也要命中，否则升级后会重跑重复扣额度");
+    assert.equal(split.pending.length, 0);
+
+    // POSIX 上两个变体相同（上面这条等于只测了主键）；这里直接测命中判断的机制：
+    // 清单里只有「另一个变体」时也必须算处理过
+    const { fingerprintHit } = await import("../src/manifest.js");
+    assert.equal(fingerprintHit({ legacy: {} }, ["primary", "legacy"]), true, "任一变体命中就算处理过");
+    assert.equal(fingerprintHit({ other: {} }, ["primary", "legacy"]), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

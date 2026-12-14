@@ -55,7 +55,8 @@ function pushImage(flags, value) {
 }
 
 export function parseArgs(argv) {
-  const args = { _: [], flags: {} };
+  // repeated：同一个取值选项给了多次（只有最后一次生效），命令行层据此提示一句
+  const args = { _: [], flags: {}, repeated: [] };
 
   const takeValue = (key, inlineValue, idx) => {
     if (inlineValue !== undefined) return { value: inlineValue, consumed: 0 };
@@ -93,13 +94,19 @@ export function parseArgs(argv) {
           throw new UserError(`未知选项 --${rawKey}。用 pwish help 查看支持的选项`, "UNKNOWN_FLAG");
         }
         if (key === "image") pushImage(args.flags, inline);
-        else args.flags[key] = inline;
+        else {
+          if (args.flags[key] !== undefined) args.repeated.push(key);
+          args.flags[key] = inline;
+        }
       } else if (BOOLEAN_FLAGS.has(key)) {
         args.flags[key] = true;
       } else if (VALUE_FLAGS.has(key)) {
         const { value, consumed } = takeValue(key, undefined, idx);
         if (key === "image") pushImage(args.flags, value);
-        else args.flags[key] = value;
+        else {
+          if (args.flags[key] !== undefined) args.repeated.push(key);
+          args.flags[key] = value;
+        }
         idx += consumed;
       } else {
         // 拼错的选项必须报错：否则 --dryrun 会静默变成真跑，可能白扣额度
@@ -120,7 +127,10 @@ export function parseArgs(argv) {
       } else if (VALUE_FLAGS.has(key)) {
         const { value, consumed } = takeValue(key, inline, idx);
         if (key === "image") pushImage(args.flags, value);
-        else args.flags[key] = value;
+        else {
+          if (args.flags[key] !== undefined) args.repeated.push(key);
+          args.flags[key] = value;
+        }
         idx += consumed;
       } else if (BOOLEAN_FLAGS.has(key)) {
         args.flags[key] = true;
@@ -133,6 +143,7 @@ export function parseArgs(argv) {
     args._.push(arg);
   }
 
+  args.repeated = [...new Set(args.repeated)];
   return args;
 }
 
