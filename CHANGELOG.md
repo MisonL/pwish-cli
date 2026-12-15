@@ -5,6 +5,13 @@
 
 更早的版本（0.1.0 – 0.23.2）在 [CHANGELOG-archive.md](./CHANGELOG-archive.md)，保留完整历史但不进 npm 包（当前版本记录已占包体积的一半以上）。
 
+## [0.34.57] - 2026-12-15
+
+### Changed
+
+- CHANGELOG 精简：0.34.43–0.34.56 只留「改了什么、用户会感觉到什么」，删掉过程记录
+- `test/pack-size.test.js` 更名为 `pack-check.test.js`，与脚本名一致
+
 ## [0.34.56] - 2026-12-15
 
 ### Fixed
