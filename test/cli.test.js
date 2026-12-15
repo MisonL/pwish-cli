@@ -184,7 +184,7 @@ test("选项用错工具要报 2，不能静默忽略（--mask 给 cutout 是无
   assert.doesNotThrow(() => assertToolFlags("erase", { flags: { mask: "m.png", strength: "3", json: true, out: "o", force: true } }));
   assert.doesNotThrow(() => assertToolFlags("upscale", { flags: { type: "2", scale: "4" } }));
 
-  // 这条必须走真实命令路径：不然「cmdTool 忘了调用」测不出来（变异验证踩到过）
+  // 走真实命令路径：只测函数的话「cmdTool 忘了调用」测不出来
   const fs = await import("node:fs");
   const os = await import("node:os");
   const path = await import("node:path");

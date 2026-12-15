@@ -10,7 +10,7 @@ import test from "node:test";
  * 本地 npm 12 全绿，推上去 Node 20/22/24 三档全红。所以两种形态都要钉住。
  */
 
-/** 复刻 scripts/pack-check.js 里的解析逻辑（同源风险，但钉的是 npm 的输出形态）。 */
+/** 复刻 scripts/pack-check.js 的解析逻辑：同源风险，但钉的是 npm 的输出形态。 */
 function sizeKbFrom(raw) {
   const starts = [raw.indexOf("["), raw.indexOf("{")].filter((i) => i >= 0);
   if (starts.length) {
