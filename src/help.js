@@ -235,6 +235,27 @@ export function toolUsage(name) {
 }
 
 /** 单条工具的可选项（只列该工具真的认的）。 */
+/**
+ * 某个工具真正认识的选项（规范化后的 key）。
+ *
+ * 给「选项用错命令」的校验用：`--mask` 只对 `erase` 有意义，把它传给 `cutout`
+ * 以前会被静默忽略——用户以为加了蒙版，拿到的是没加蒙版的图，额度已经扣了。
+ */
+export function toolFlagKeys(name) {
+  if (!TOOLS[name]) return [];
+  const keys = new Set(["json", "out", "no-download", "dry-run", "force", "image"]);
+  for (const spec of toolFlags(name)) {
+    // 形如 "-o/--out 输出目录"、"--left/--right/--top/--bottom 四边比例"：
+    // 去掉说明文字，再按 / 拆开多个写法
+    const head = spec.split(/\s{2,}|\s/)[0];
+    for (const part of head.split("/")) {
+      const k = part.replace(/^-+/, "").trim();
+      if (k) keys.add(k);
+    }
+  }
+  return [...keys];
+}
+
 export function toolFlags(name) {
   if (!TOOLS[name]) return [];
   const common = ["--json 机器可读输出", "-o/--out 输出目录", "--no-download 只给 URL", "--dry-run 只预估", "--force 跳过额度预检"];

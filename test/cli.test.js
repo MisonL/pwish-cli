@@ -157,3 +157,54 @@ test("history 的时间格式化：秒/毫秒/ISO 都认，认不出就不显示
     assert.equal(formatWhen(bad), "", `值 ${String(bad)} 应当返回空串`);
   }
 });
+
+test("选项用错工具要报 2，不能静默忽略（--mask 给 cutout 是无意义的）", async () => {
+  // 起因：这些选项都真实存在，解析层不拦；传给不认它的工具时被静默忽略——
+  // 用户以为加了蒙版，拿到没加蒙版的图，额度已经扣了
+  const { TOOLS } = await import("../src/registry.js");
+  const { assertToolFlags } = await import("../src/cli.js");
+  const { toolFlagKeys } = await import("../src/help.js");
+
+  // 不认的选项：报错并点名
+  for (const [tool, flag] of [
+    ["cutout", "mask"],
+    ["cutout", "prompt"],
+    ["upscale", "mask"],
+    ["erase", "scale"],
+    ["cutout", "lang"],
+  ]) {
+    assert.throws(
+      () => assertToolFlags(tool, { flags: { [flag]: "x" } }),
+      (err) => err.code === "UNSUPPORTED_FLAG" && err.message.includes(`--${flag}`),
+      `${tool} 应当拒绝 --${flag}`,
+    );
+  }
+
+  // 自己声明的选项 + 全局选项：一律放行
+  assert.doesNotThrow(() => assertToolFlags("erase", { flags: { mask: "m.png", strength: "3", json: true, out: "o", force: true } }));
+  assert.doesNotThrow(() => assertToolFlags("upscale", { flags: { type: "2", scale: "4" } }));
+
+  // 这条必须走真实命令路径：不然「cmdTool 忘了调用」测不出来（变异验证踩到过）
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { main } = await import("../src/cli.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-uf-"));
+  const img = path.join(dir, "a.png");
+  fs.writeFileSync(img, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]));
+  try {
+    await assert.rejects(
+      () => main(["cutout", img, "--mask", img, "--dry-run"]),
+      (err) => err.code === "UNSUPPORTED_FLAG",
+      "命令路径上必须拦下 --mask 给 cutout",
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // 每个工具用它自己声明的全部选项都不该被拦（防止误报）
+  for (const name of Object.keys(TOOLS)) {
+    const flags = Object.fromEntries(toolFlagKeys(name).map((k) => [k, "1"]));
+    assert.doesNotThrow(() => assertToolFlags(name, { flags }), `${name} 的自有选项被误拦：${Object.keys(flags).join(",")}`);
+  }
+});

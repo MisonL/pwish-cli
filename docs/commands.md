@@ -105,6 +105,11 @@ pwish download <conversation_id> -o dir  # 按会话整体重下
 `~user` 这种**不展开**——别指望它解析别人的主目录）、`--version`（版本号）、
 `--quiet`（只输出结果行）、`--dry-run`（预估消耗，不上传不建任务）、`--force`（跳过额度预检）。
 
+**工具的选项是专属的**：`--mask`/`--strength` 只给 `erase`，`--scale`/`--type` 只给 `upscale`，
+`--from`/`--to` 只给 `translate`/`expand`，`--prompt` 只给 `bg`，`--format` 只给 `convert`，
+`--ratio` 只给 `mannequin`/`flatlay`。传错工具会直接报 `UNSUPPORTED_FLAG`（退出码 2）而不是
+静默忽略——以前 `pwish cutout a.png --mask m.png` 会悄悄不贴蒙版，额度照扣。
+
 命令别名：`me`=whoami、`credits`=quota、`draw`/`create`=gen、`taotu`=suite、`xiangqing`=detail、
 `ls`=history、`dl`=download。
 

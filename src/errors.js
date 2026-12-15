@@ -20,6 +20,10 @@ export const ERROR_CODES = {
   // ---------------------------- 输入 / 参数 ----------------------------
   UNKNOWN_COMMAND: { text: "命令不存在", fix: "pwish help 看命令表；CLI 会给近似建议" },
   UNKNOWN_FLAG: { text: "选项不存在或拼错", fix: "pwish help <命令> 看该命令支持的选项" },
+  UNSUPPORTED_FLAG: {
+    text: "选项不属于这个工具（选项本身是存在的，只是该工具不认）",
+    fix: "按报错列出的可用选项改；换工具多半是你要的（如加蒙版用 erase 而不是 cutout）",
+  },
   UNKNOWN_TOOL: { text: "工具名不存在", fix: "pwish help 看工具表；batch 也可用 pwish batch <工具>" },
   BAD_ENUM: { text: "枚举取值不在允许范围", fix: "按报错里列出的可选值改" },
   BAD_RATIO: { text: "比例取值不支持", fix: "用 pwish models 列出的比例，或 auto" },

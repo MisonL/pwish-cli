@@ -300,6 +300,7 @@ pwish queue                       # 服务端队列状态
 | `gen -n N` 中途建任务失败 | 前面已建的任务**不会丢**：CLI 会继续等它们并下载，`--json` 的 `taskIds` 给出全部 id（额度已扣，别重跑） |
 | `task` / `download` 报「未找到」 | 任务详情超过 1 小时就没了。先 `pwish history` 找会话，再 `pwish show <会话id>` 或 `pwish download <会话id>` |
 | 退出码 4 / 提示「尚未实现」 | 这是预留入口（`video` / `shadow` / `collage` / `batch suite`）。**不要反复重试**，把提示里的替代方案转告用户；有额度可帮忙实测或提 PR |
+| `UNSUPPORTED_FLAG`（退出码 2） | 选项用错了工具：`--mask`/`--strength` 只给 `erase`，`--scale`/`--type` 只给 `upscale`，`--prompt` 只给 `bg`，`--format` 只给 `convert`，`--ratio` 只给 `mannequin`/`flatlay`。**别硬试，换对应的工具** |
 | `INVALID_PARAM` | 参数不对：检查 `--ratio/--size/--scenes` 取值 |
 | 错误里带「服务端要求约 N 秒后再试」 | 服务端限流要等的时间超过自动重试上限（30 秒），CLI 直接失败而不是干等。**等一会儿再跑**，别立刻重试，否则又撞限流 |
 | 任何错误 + `--json` | 失败时 stdout 仍是 `{"error":{"code","message"}}`，可直接解析；人看的提示在 stderr |

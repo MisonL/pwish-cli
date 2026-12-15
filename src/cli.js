@@ -959,6 +959,7 @@ async function cmdTool(name, args) {
 
   // 提前跑一遍参数校验（返回值这里用不上）：--dry-run 也要在展示计划前拦下非法参数
   toolOptions(name, args, image);
+  assertToolFlags(name, args);
   if (name === "whitebg") {
     if (imageList.length !== 2) {
       throw new UserError(
@@ -2684,7 +2685,38 @@ import {
   closestName,
   COMMAND_ALIASES,
   COMMAND_CATALOG,
+  toolFlagKeys,
 } from "./help.js";
+
+// 注意：这条路要能查到 toolFlagKeys，所以必须写在 import 之后（本文件的 import 在尾部；
+// check.js 的「未使用 import」只看 import 之后的用法）
+/**
+ * 「选项用错命令」的校验。
+ *
+ * `--mask` 只对 `erase` 有意义。以前把它传给 `cutout` 会被静默忽略：用户以为加了蒙版，
+ * 拿到的是没加蒙版的图，额度已经扣了。拼错的选项本来就会报错（UNKNOWN_FLAG），
+ * 这类「选项是对的、只是不属于这个工具」同样不该沉默。
+ *
+ * 只查「在别处确实存在」的选项——真拼错的交给解析层，这里不重复拦。
+ */
+const KNOWN_COMMAND_FLAGS = [
+  "lang", "site", "scenes", "selling", "model", "mode", "n",
+  "concurrency", "timeout", "skip-existing", "prompt-file", "page", "all", "limit", "id", "message",
+];
+export function assertToolFlags(name, args) {
+  if (!TOOLS[name]) return;
+  const allowed = new Set(toolFlagKeys(name));
+  const elsewhere = new Set([...KNOWN_COMMAND_FLAGS, ...Object.keys(TOOLS).flatMap((t) => toolFlagKeys(t))]);
+  const wrong = Object.keys(args.flags || {}).filter((k) => elsewhere.has(k) && !allowed.has(k));
+  if (!wrong.length) return;
+  const shown = wrong.map((k) => `--${k}`).join("、");
+  throw new UserError(
+    `${TOOLS[name].label}不支持 ${shown}（这些选项属于别的命令）\n` +
+      `该工具可用：${[...allowed].filter((k) => k !== "o").map((k) => `--${k}`).join("、")}\n` +
+      `用 pwish ${name} --help 看完整用法`,
+    "UNSUPPORTED_FLAG",
+  );
+}
 
 
 const require = createRequire(import.meta.url);
