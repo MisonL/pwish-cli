@@ -142,3 +142,18 @@ test("skill --json 输出纯 JSON（不能把帮助文本打到 stdout）", asyn
   assert.ok(parsed.installTarget.endsWith("SKILL.md"));
   assert.equal(typeof parsed.installed, "boolean");
 });
+
+test("history 的时间格式化：秒/毫秒/ISO 都认，认不出就不显示", async () => {
+  const { formatWhen } = await import("../src/output.js");
+  // 秒级时间戳（站点给的就是这个）
+  assert.match(formatWhen(1734300000), /2024/);
+  assert.match(formatWhen("1734300000"), /2024/, "字符串数字也要认");
+  // ISO 字符串：以前 `"2026-…" * 1000` 是 NaN，会显示成 Invalid Date
+  assert.match(formatWhen("2026-12-15T10:00:00Z"), /2026/);
+  // 毫秒级不会被当成秒再乘一次
+  assert.match(formatWhen(1734300000000), /2024/);
+  // 认不出来就空着，绝不把 "Invalid Date" 打到用户面前
+  for (const bad of ["abc", "", null, undefined, NaN, {}]) {
+    assert.equal(formatWhen(bad), "", `值 ${String(bad)} 应当返回空串`);
+  }
+});

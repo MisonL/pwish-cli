@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { parseArgs, readStdin } from "./args.js";
 import { scrubText } from "./redact.js";
-import { displayName } from "./output.js";
+import { displayName, formatWhen } from "./output.js";
 // 工具的 run 函数已随 TOOLS 表迁到 registry.js，这里只留结果解析需要的辅助
 import { resultUrls, TARGET_ASPECT, TRANSLATE_LANGS } from "./tools.js";
 import {
@@ -2475,7 +2475,7 @@ async function cmdHistory(args) {
     return say("暂无历史会话"), 0;
   }
   for (const it of items) {
-    const when = it.created_at ? new Date(it.created_at * 1000).toLocaleString("zh-CN") : "";
+    const when = formatWhen(it.created_at);
     say(`${it.conversation_id}  ${dim}${when}  ${it.title || "(无标题)"}`);
   }
   // 默认只取一页：不提示的话用户会以为这就是全部

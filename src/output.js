@@ -34,6 +34,34 @@ export function displayName(input) {
   return String(input).replace(/[\r\n\t]+/g, " ");
 }
 
+/**
+ * 把服务端给的时间格式化成本地可读时间。
+ *
+ * 站点给的是**秒级时间戳**，但换实现/加字段时可能变成 ISO 字符串或 null。
+ * 直接 `n * 1000` 在非数字上得到 NaN，`new Date(NaN)` 会显示成 "Invalid Date"
+ * —— 一行历史里出现这种东西比空着更糟。认不出就返回空串。
+ */
+export function formatWhen(value, locale = "zh-CN") {
+  if (value === null || value === undefined || value === "") return "";
+  let ms;
+  if (typeof value === "number") ms = value > 1e12 ? value : value * 1000;
+  else if (/^\d+(\.\d+)?$/.test(String(value).trim())) {
+    const n = Number(String(value).trim());
+    ms = n > 1e12 ? n : n * 1000;
+  } else {
+    ms = Date.parse(String(value));
+  }
+  const d = new Date(ms);
+  // NaN / Infinity 到这里都会变成 Invalid Date，一处挡掉就够
+  if (Number.isNaN(d.getTime())) return "";
+  try {
+    return d.toLocaleString(locale);
+  } catch {
+    // 精简 ICU 的 Node 上指定 locale 可能抛 RangeError：退回默认格式
+    return d.toLocaleString();
+  }
+}
+
 export function log(msg) {
   if (quiet) return;
   // 单行进度条占着同一行，写普通日志前先抹掉它，免得两行糊在一起

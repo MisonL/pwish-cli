@@ -5,6 +5,21 @@
 
 更早的版本（0.1.0 – 0.23.2）在 [CHANGELOG-archive.md](./CHANGELOG-archive.md)，保留完整历史但不进 npm 包（当前版本记录已占包体积的一半以上）。
 
+## [0.34.51] - 2026-12-15
+
+### Fixed
+
+- **`history` 的时间列在时间戳不是数字时会显示 "Invalid Date"**：站点给的是秒级时间戳，
+  代码直接 `n * 1000`。换实现（给 ISO 字符串）或是异常值时会得到 NaN，`new Date(NaN)`
+  toString 出来就是 "Invalid Date"——一行历史里出现这种东西比空着更糟。现在
+  `formatWhen` 认秒/毫秒/数字字符串/ISO，认不出就留空
+
+### Verification
+
+- `SECURITY.md` 里写的承诺逐条核实过：配置目录确实 `0700`、`config.json` 确实 `0600`
+  （真建目录实测，不是读代码推断），`logout` 只清 token 且保留 `outDir` 等其他字段；
+  自动升级确实带 `--ignore-scripts`
+
 ## [0.34.50] - 2026-12-14
 
 ### Changed
