@@ -54,10 +54,10 @@ pwish queue
 | 命令 | 输出形状 |
 |---|---|
 | `gen` | 对象：`conversationId` `model` `taskIds` `prompt` `images` `files` `failed` `downloadsFailed` `quota`<br>`images[i]` = `{taskId, url, file}`；`failed[i]` = `{taskId, error}` |
-| `gen -n N` / `batch gen` | 对象：`tool` `model` `total` `ok` `partial` `failed` `skippedExisting` `results` `quota`（中途建单失败再加 `taskIds`、`message`） |
-| 图片工具（`cutout` 等） | 对象：`tool` `images` `files` `downloadsFailed` `quota` |
+| `gen -n N` / `batch gen` | 对象：`tool` `conversationId` `model` `total` `ok` `partial` `failed` `skipped` `skippedExisting` `downloadsFailed` `results` `quota`，记账没落成时多一个 `ledgerWriteFailed: true` |
+| 图片工具（`cutout` 等） | 对象：`tool` `taskId` `images` `files` `downloadsFailed` `quota` |
 | `suite` / `detail` | 对象：`ok` `partial` `taskId` `conversationId` `model` `scenes` `files` `downloadsFailed` `quota` |
-| `batch <工具>` | 对象：`tool` `total` `ok` `partial` `failed` `skippedExisting` `results` `quota` |
+| `batch <工具>` | 对象：`tool` `total` `ok` `partial` `failed` `skipped` `skippedExisting` `results` `quota`，记账没落成时多 `ledgerWriteFailed` |
 | `history` | 对象：`items` `truncated` `total` `returned`，翻页失败再加 `error:{page,message}` |
 | `show` | 对象：`conversationId` `title` `items` |
 | `task` | **数组**（不是对象）：每项 `taskId` `kind` `found` `state` `progress` `model` `error` `images` `conversationId` |
@@ -76,6 +76,8 @@ pwish queue
 - **`task --json` 是裸数组**，别的命令都是对象。脚本里别写 `JSON.parse(out).results`。
 - **`quota`**（跑完任务后附带的差额）：`{kind, key, before, remain, spent}`。站点计数常常不随调用
   递减，`spent: 0` **不代表没扣**——余额以 `pwish quota` 为准。
+- **`skipped` 与 `skippedExisting` 是两回事**：`skippedExisting` 是 `--skip-existing` 按清单跳过的数量；
+  `skipped` 是本轮没跑完的（中断/超时留下的）。`total` 只算本次要处理的。
 - **`results[i]`**（批量逐项）：`file` `ok` `partial` `taskId` `files` `images` `downloadsFailed`。
   `ok: true` 且 `partial: true` 表示生成成功但没全下下来，**重跑会重新扣额度**，先用 `images` 里的
   URL 手动补下。`skippedExisting` 是 `--skip-existing` 跳过的条数，`total` 只算本次提交的。

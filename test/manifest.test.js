@@ -252,6 +252,9 @@ test("Windows 上 `out.` 与 `out` 必须算同一个键（尾点/尾空格会�
   assert.equal(normalizeWin32Path("C:\\out "), normalizeWin32Path("C:\\out"), "尾空格要归一");
   assert.equal(normalizeWin32Path("C:\\Out\\Sub. "), "c:\\out\\sub", "每段都要归一，且大小写不敏感");
   assert.equal(normalizeWin32Path("C:\\out\\a."), "c:\\out\\a");
+  // `\\?\` 扩展长度路径绕过 Win32 的路径规整：结尾的点是**真实字符**，不能剥
+  assert.equal(normalizeWin32Path("\\\\?\\C:\\out."), "\\\\?\\c:\\out.");
+  assert.notEqual(normalizeWin32Path("\\\\?\\C:\\out."), normalizeWin32Path("\\\\?\\C:\\out"), "扩展路径下 out. 与 out 是两个目录");
 });
 
 test("换 realpath 实现后，老清单里的指纹仍然命中（不重复扣额度）", async () => {

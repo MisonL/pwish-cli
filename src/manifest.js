@@ -65,6 +65,14 @@ function win32Segment(seg) {
   return seg.replace(/[. ]+$/, "").toLowerCase();
 }
 
+/**
+ * `\\?\` 前缀是「扩展长度路径」，它绕过 Win32 的所有路径规整——包括去掉结尾的点和空格。
+ * 在这种路径里 `out.` 和 `out` 是两个不同目录，归一反而会把它们并成一个清单键。
+ */
+function isExtendedPath(p) {
+  return /^\\\\[?.]\\/.test(p);
+}
+
 function canonicalPath(outDir) {
   const resolved = path.resolve(outDir);
   const rest = [];
@@ -75,12 +83,14 @@ function canonicalPath(outDir) {
       const joined = rest.length ? path.join(real, ...rest) : real;
       if (process.platform !== "win32") return joined;
       // 逐段归一：realpath 出来的部分已经存在（不含尾点），剩下的组件可能带
+      if (isExtendedPath(joined)) return joined.toLowerCase();
       const r = path.win32.parse(joined).root;
       return [r.toLowerCase(), ...joined.slice(r.length).split(/[\\/]+/)].map((seg, i) => (i === 0 ? seg : win32Segment(seg))).join("\\");
     }
     const parent = path.dirname(cur);
     if (parent === cur) {
       if (process.platform !== "win32") return resolved;
+      if (isExtendedPath(resolved)) return resolved.toLowerCase();
       const root = path.win32.parse(resolved).root.toLowerCase();
       return (
         root +
@@ -98,6 +108,7 @@ function canonicalPath(outDir) {
 
 /** 仅测试用：把一段路径按 Windows 规则归一（大小写 + 尾点尾空格）。 */
 export function normalizeWin32Path(p) {
+  if (isExtendedPath(p)) return p.toLowerCase();
   const root = path.win32.parse(p).root;
   return root.toLowerCase() + p.slice(root.length).split(/[\\/]+/).map(win32Segment).join("\\");
 }
@@ -340,7 +351,14 @@ export function splitByManifest(inputs, tool, manifest) {
       pending.push({ file, key: null });
       continue;
     }
-    if (fingerprintHit(manifest.done, inputFingerprints(file, tool))) already.push(file);
+    let hit = false;
+    try {
+      hit = fingerprintHit(manifest.done, inputFingerprints(file, tool));
+    } catch {
+      // 第二次解析真实路径失败（文件刚被删）：按「没处理过」放行，交给后面的输入校验报错
+      hit = false;
+    }
+    if (hit) already.push(file);
     else pending.push({ file, key });
   }
   return { pending, already };

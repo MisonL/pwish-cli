@@ -5,6 +5,21 @@
 
 更早的版本（0.1.0 – 0.23.2）在 [CHANGELOG-archive.md](./CHANGELOG-archive.md)，保留完整历史但不进 npm 包（当前版本记录已占包体积的一半以上）。
 
+## [0.34.58] - 2026-12-15
+
+### Fixed
+
+- **`restore --type` / `whitebg --size` 被 0.34.55 的新校验误拒**（退出码 2）：代码里本来就实现了这两个
+  参数，只是 `toolFlags` 没声明。现在补上声明，`pwish restore --help` 也能看到 `--type`
+- `--skip-existing` 分流时第二次解析真实路径没有兜底，文件刚被删会让整批抛未捕获错误
+- `\\?\` 扩展长度路径也做了尾点归一，导致 `\\?\C:\out.` 与 `\\?\C:\out` 共用一个清单键；
+  这类路径允许结尾的点是真实字符，现在只做大小写归一
+
+### Docs
+
+- `docs/commands.md` 的 `--json` 字段表补齐 `taskId` / `skipped` / `downloadsFailed` / `ledgerWriteFailed`，
+  并说明 `skipped` 与 `skippedExisting` 不是一回事
+
 ## [0.34.57] - 2026-12-15
 
 ### Changed

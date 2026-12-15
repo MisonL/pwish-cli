@@ -129,7 +129,9 @@ test("docs/models.md 的模型表与场景文案跟源码一致（漏一个模�
   for (const [key, info] of Object.entries(MODELS)) {
     const row = doc.split("\n").find((l) => l.startsWith(`| \`${key}\``));
     assert.ok(row, `docs/models.md 的模型表缺少 ${key}（源码里有）`);
-    assert.ok(row.includes(String(info.id)), `docs/models.md 里 ${key} 的 id 不是 ${info.id}：${row.trim()}`);
+    // 按单元格精确比：子串匹配会让 id 5 命中 "15" 这类误判
+    const cells = row.split("|").map((c) => c.trim());
+    assert.equal(cells[2], String(info.id), `docs/models.md 里 ${key} 的 id 不是 ${info.id}：${row.trim()}`);
   }
 
   const sceneLine = doc.split("\n").find((l) => l.includes("电商套图支持"));
