@@ -1220,13 +1220,17 @@ async function cmdBatch(args) {
     if (!inputs.length) {
       const msg = `${alreadyDone.length} 张都已处理过（清单：${manifestPath(manifestDir)}），本次不提交任何任务`;
       if (args.flags.json) {
+        // 形状与正常路径对齐（多 skipped/downloadsFailed 两个恒为空数组/0 的字段），
+        // 脚本不必为「本轮全跳过」这一个分支写特例；quota 这次没有建任务，不附
         return json({
           tool: name,
           total: alreadyDone.length,
           ok: 0,
           partial: 0,
           failed: 0,
+          skipped: 0,
           skippedExisting: alreadyDone.length,
+          downloadsFailed: [],
           results: [],
           message: msg,
         }), 0;

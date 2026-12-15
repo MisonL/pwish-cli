@@ -175,3 +175,40 @@ test("服装类画幅不接受 auto，非法比例本地拦下", async () => {
     else process.env.PWISH_TOKEN = saved;
   }
 });
+
+test("--skip-existing 把输入全过滤掉时，JSON 形状与正常路径一致（只少 quota）", async () => {
+  // 这条分支以前少了 skipped / downloadsFailed，脚本要为它写特例
+  const { main } = await import("../src/cli.js");
+  const { inputFingerprint, manifestPath, saveManifest } = await import("../src/manifest.js");
+  const dir = tmpDir();
+  const out = path.join(dir, "out");
+  const img = path.join(dir, "a.png");
+  fs.writeFileSync(img, "x");
+
+  // 先按工具的指纹写一份「已处理」清单，让分流全部命中
+  const manifest = { version: 1, done: {} };
+  manifest.done[inputFingerprint(img, "cutout")] = { at: new Date().toISOString(), tool: "cutout", file: img };
+  fs.mkdirSync(path.dirname(manifestPath(out)), { recursive: true, mode: 0o700 });
+  saveManifest(out, manifest);
+
+  const chunks = [];
+  const orig = process.stdout.write.bind(process.stdout);
+  process.stdout.write = (c) => {
+    chunks.push(String(c));
+    return true;
+  };
+  let code;
+  try {
+    code = await main(["batch", "cutout", dir, "-o", out, "--skip-existing", "--json"]);
+  } finally {
+    process.stdout.write = orig;
+  }
+  const payload = JSON.parse(chunks.join(""));
+  assert.equal(code, 0);
+  for (const k of ["tool", "total", "ok", "partial", "failed", "skipped", "skippedExisting", "downloadsFailed", "results"]) {
+    assert.ok(k in payload, `全跳过时缺字段 ${k}：${JSON.stringify(payload)}`);
+  }
+  assert.equal(payload.skippedExisting, 1);
+  assert.deepEqual(payload.downloadsFailed, []);
+  assert.equal(payload.quota, undefined, "没建任务就没有额度差额");
+});

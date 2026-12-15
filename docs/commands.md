@@ -76,6 +76,9 @@ pwish queue
 - **`task --json` 是裸数组**，别的命令都是对象。脚本里别写 `JSON.parse(out).results`。
 - **`quota`**（跑完任务后附带的差额）：`{kind, key, before, remain, spent}`。站点计数常常不随调用
   递减，`spent: 0` **不代表没扣**——余额以 `pwish quota` 为准。
+- **「本轮全部跳过」也是同一套字段**：`--skip-existing` 把输入全过滤掉时，返回
+  `ok/partial/failed/skipped` 全为 0、`downloadsFailed: []` 加一句 `message`，**只是不带 `quota`**
+  （没建任务，没有差额可算）
 - **`skipped` 与 `skippedExisting` 是两回事**：`skippedExisting` 是 `--skip-existing` 按清单跳过的数量；
   `skipped` 是本轮没跑完的（中断/超时留下的）。`total` 只算本次要处理的。
 - **`results[i]`**（批量逐项）：`file` `ok` `partial` `taskId` `files` `images` `downloadsFailed`。
