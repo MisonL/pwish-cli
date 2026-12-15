@@ -260,7 +260,7 @@ export function toolFlags(name) {
   if (!TOOLS[name]) return [];
   const common = ["--json 机器可读输出", "-o/--out 输出目录", "--no-download 只给 URL", "--dry-run 只预估", "--force 跳过额度预检"];
   const own = {
-    whitebg: ["-i/--image 商品图与参考图，各一张（必填，正好 2 张）"],
+    whitebg: ["-i/--image 商品图与参考图，各一张（必填，正好 2 张）", "--size 输出画幅（默认 1:1，如 1:1 / 3:4）"],
     erase: ["--mask 蒙版图（必填，白色=要擦除区域）", "--strength 强度 1–5（默认 3）"],
     expand: ["--to 目标比例", "--left/--right/--top/--bottom 四边扩展比例（与 --to 二选一）"],
     translate: ["--from 源语言（默认 CHS）", "--to 目标语言（默认 ENG）"],
@@ -269,8 +269,8 @@ export function toolFlags(name) {
     flatlay: ["--ratio 服装比例（默认 1:1）"],
     convert: ["--format 目标格式（默认 png）"],
     upscale: ["--type photo|general|text（默认 photo）", "--scale 放大倍数（默认 2）"],
+    restore: ["--type 修复类型 0–2（默认 0）"],
     cutout: [],
-    restore: [],
     dewatermark: [],
     colorize: [],
     wrinkle: [],
