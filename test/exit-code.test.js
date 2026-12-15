@@ -176,3 +176,31 @@ test("额度不足退 5（不是参数错误 2）：改参数重试不会变好"
   assert.equal(exitCodeForError(mk("NO_TOKEN")), 3);
   assert.equal(exitCodeForError(new ApiError("找不到", { code: "NOT_FOUND" })), 1);
 });
+
+test("参数写错要报 2，不能被「未登录 3」掩盖（校验顺序）", async () => {
+  // 起因：--mode / --ratio / --limit 的校验排在 clientFromConfig 之后，没登录时
+  // 用户看到的是「未登录」而不是「参数写错」，脚本按 3 去重新登录，白折腾一圈
+  const { main } = await import("../src/cli.js");
+  const { UserError } = await import("../src/config.js");
+  const { exitCodeForError } = await import("../src/errors.js");
+
+  // 没有 token（setup 已清空）：参数错必须仍然是 2
+  for (const argv of [
+    ["gen", "一只猫", "--ratio", "99:1"],
+    ["gen", "一只猫", "--mode", "weird"],
+    ["history", "--limit", "abc"],
+    ["history", "--limit", "0"],
+  ]) {
+    let caught = null;
+    try {
+      await main(argv);
+    } catch (err) {
+      caught = err;
+    }
+    assert.ok(caught, `${argv.join(" ")} 应当抛错`);
+    const code = exitCodeForError(caught);
+    assert.equal(code, 2, `${argv.join(" ")} 应当退 2（用法错），实际 ${code}：${caught.message}`);
+    assert.ok(caught instanceof UserError);
+    assert.doesNotMatch(caught.message, /未登录|NO_TOKEN/, `不该被登录态掩盖：${caught.message}`);
+  }
+});

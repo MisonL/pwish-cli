@@ -1826,10 +1826,11 @@ async function cmdGen(args) {
   if (images.length) precheckImages(images);
   const outDir = resolveOutDir(args, { willDownload: !args.flags["no-download"] });
   const timeoutMs = timeoutMsOf(args, 300);
-  const client = clientFromConfig(args.flags);
-
+  // 本地参数校验一律排在 clientFromConfig 之前：否则没登录时「--ratio 写错」会报成
+  // 「未登录（退出码 3）」，脚本按 3 去重新登录，白折腾一圈——真正的问题在参数上
   if (!["economy", "stable"].includes(pattern)) throw new UserError("--mode 只能是 economy 或 stable");
   if (!RATIOS.includes(ratio)) throw new UserError(`--ratio 不支持 ${ratio}，可用：${RATIOS.join(", ")}`);
+  const client = clientFromConfig(args.flags);
 
   if (args.flags["dry-run"]) {
     return showPlan({
@@ -2393,8 +2394,9 @@ async function cmdTask(args) {
 }
 
 async function cmdHistory(args) {
-  const client = clientFromConfig(args.flags);
+  // --limit 写错要报用法错（2），不能等到建 client 之后才报成「未登录（3）」
   const perPage = numberFlag(args.flags.limit, { flag: "--limit", min: 1, max: 100, integer: true, fallback: 20 });
+  const client = clientFromConfig(args.flags);
   let items = [];
   let truncated = false;
   let serverTotal = null; // 服务端给的总数，没有就是 null（不编造）
