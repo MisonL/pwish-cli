@@ -159,11 +159,15 @@ test("history 的时间格式化：秒/毫秒/ISO 都认，认不出就不显示
 });
 
 test("选项用错工具要报 2，不能静默忽略（--mask 给 cutout 是无意义的）", async () => {
-  // 起因：这些选项都真实存在，解析层不拦；传给不认它的工具时被静默忽略——
-  // 用户以为加了蒙版，拿到没加蒙版的图，额度已经扣了
+  // 这些选项本身存在，解析层不拦；传给不认它的工具时曾静默忽略，
+  // 用户以为生效了、额度已扣
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
   const { TOOLS } = await import("../src/registry.js");
   const { assertToolFlags } = await import("../src/cli.js");
   const { toolFlagKeys } = await import("../src/help.js");
+  const { main } = await import("../src/cli.js");
 
   // 不认的选项：报错并点名
   for (const [tool, flag] of [
@@ -183,12 +187,39 @@ test("选项用错工具要报 2，不能静默忽略（--mask 给 cutout 是无
   // 自己声明的选项 + 全局选项：一律放行
   assert.doesNotThrow(() => assertToolFlags("erase", { flags: { mask: "m.png", strength: "3", json: true, out: "o", force: true } }));
   assert.doesNotThrow(() => assertToolFlags("upscale", { flags: { type: "2", scale: "4" } }));
+  assert.doesNotThrow(() => assertToolFlags("restore", { flags: { type: "2" } }));
+
+  // 每个工具用它自己声明的全部选项都不该被拦（防止误报）
+  for (const name of Object.keys(TOOLS)) {
+    const flags = Object.fromEntries(toolFlagKeys(name).map((k) => [k, "1"]));
+    assert.doesNotThrow(() => assertToolFlags(name, { flags }), `${name} 的自有选项被误拦：${Object.keys(flags).join(",")}`);
+  }
+
+  // 关键：上面的循环用 toolFlagKeys 自证，**代码读了却没声明**的选项永远不会红。
+  // 这里直接从 src/cli.js 的 toolOptions 里抽出每个分支实际读了哪些 args.flags。
+  const ALIAS = { m: "model", r: "ratio", s: "size", f: "format", o: "out", i: "image", p: "prompt" };
+  const src = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "cli.js"), "utf8");
+  const from = src.indexOf("function toolOptions(");
+  const tail = src.indexOf("\n  return opts;\n}", from);
+  assert.ok(from > 0 && tail > from, "找不到 toolOptions 函数体");
+  const body = src.slice(from, tail);
+  // `if (name === "mannequin" || name === "flatlay")` 这种双分支要拆成两个工具
+  const marks = [...body.matchAll(/if \(name === "([a-z]+)"(?: \|\| name === "([a-z]+)")?/g)];
+  assert.ok(marks.length >= 5, `toolOptions 里应当有多个工具分支，实际 ${marks.length}`);
+  for (const [i, m] of marks.entries()) {
+    const seg = body.slice(m.index, i + 1 < marks.length ? marks[i + 1].index : body.length);
+    const read = new Set([...seg.matchAll(/args\.flags\.([a-zA-Z-]+)/g)].map((x) => ALIAS[x[1]] || x[1]));
+    for (const tool of [m[1], m[2]].filter(Boolean)) {
+      for (const flag of read) {
+        assert.ok(
+          toolFlagKeys(tool).includes(flag),
+          `${tool} 在代码里读了 --${flag}，但 toolFlags 没声明：新校验会把它拒掉（退出码 2）`,
+        );
+      }
+    }
+  }
 
   // 走真实命令路径：只测函数的话「cmdTool 忘了调用」测不出来
-  const fs = await import("node:fs");
-  const os = await import("node:os");
-  const path = await import("node:path");
-  const { main } = await import("../src/cli.js");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-uf-"));
   const img = path.join(dir, "a.png");
   fs.writeFileSync(img, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]));
@@ -200,11 +231,5 @@ test("选项用错工具要报 2，不能静默忽略（--mask 给 cutout 是无
     );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
-  }
-
-  // 每个工具用它自己声明的全部选项都不该被拦（防止误报）
-  for (const name of Object.keys(TOOLS)) {
-    const flags = Object.fromEntries(toolFlagKeys(name).map((k) => [k, "1"]));
-    assert.doesNotThrow(() => assertToolFlags(name, { flags }), `${name} 的自有选项被误拦：${Object.keys(flags).join(",")}`);
   }
 });
