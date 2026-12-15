@@ -25,7 +25,8 @@ npm run verify   # = check + format:check + test + pack:check，与 CI 四步一
 ```
 
 - `scripts/check.js` 静态自检：语法、未使用 import、硬编码凭证、输出层规范
-- `scripts/check-version.js`：CHANGELOG 有当前版本的非空段落、README 的测试数不是瞎写的、`engines.node` 下界够用
+- `scripts/check-version.js`：CHANGELOG 有当前版本的非空段落、测试数不是瞎写的、`engines.node` 下界够用、
+  文档里提到的 `npm run X` 真实存在于 package.json
 - `scripts/format-check.js`：行宽 140（中文按 2 列）、无 tab、LF、末尾换行
 - `scripts/pack-check.js`：包体积上限 300 kB、README「包约 N kB」一致性，并按 npm 的 files
   清单拼出产物跑一遍（version / help --json / skill 安装 / 无 token 的纯 JSON 失败路径）

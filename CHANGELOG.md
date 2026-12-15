@@ -5,6 +5,21 @@
 
 更早的版本（0.1.0 – 0.23.2）在 [CHANGELOG-archive.md](./CHANGELOG-archive.md)，保留完整历史但不进 npm 包（当前版本记录已占包体积的一半以上）。
 
+## [0.34.56] - 2026-12-15
+
+### Fixed
+
+- **README 让用户跑一个已经不存在的脚本**：0.34.50 把 `pack:size` 改成 `pack:check` 时，
+  `docs/development.md`、`AGENTS.md`、CI 和测试里的引用都改了，**README 第 43 行漏了**。
+  照抄那条命令会得到 `npm error Missing script: "pack:size"`。这是我自己改名时留下的洞，
+  当时用 `grep … | head` 复核，行数配额被 CHANGELOG 的命中占满，把 README 那条挤出去了
+
+### Added
+
+- `scripts/check-version.js` 增加一条反查：文档（README / AGENTS / VERSIONING / development /
+  SKILL）里提到的每个 `npm run X` 必须在 `package.json` 里真实存在。改名漏改文档这种事，
+  只有反查能拦住；变异验证：把 README 改回 `pack:size` 立即红
+
 ## [0.34.55] - 2026-12-15
 
 ### Fixed

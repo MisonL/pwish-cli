@@ -52,6 +52,29 @@ if (!claimed) {
   }
 }
 
+// 2.5) 文档里提到的 `npm run X` 必须真的存在于 package.json：
+//  README 曾经写着 `npm run pack:size`，而脚本在 0.34.50 已改名为 pack:check——
+//  用户照抄会得到 "Missing script"。改名时漏掉文档引用，只有这种反查能拦住。
+{
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  const scripts = new Set(Object.keys(pkg.scripts || {}));
+  const docFiles = [
+    "README.md",
+    "AGENTS.md",
+    "VERSIONING.md",
+    path.join("docs", "development.md"),
+    path.join("skill", "pwish", "SKILL.md"),
+  ].filter((f) => fs.existsSync(path.join(ROOT, f)));
+  for (const rel of docFiles) {
+    const text = fs.readFileSync(path.join(ROOT, rel), "utf8");
+    for (const m of text.matchAll(/npm run ([a-z][a-z:-]*)/g)) {
+      if (!scripts.has(m[1])) {
+        problems.push(`${rel} 提到 npm run ${m[1]}，但 package.json 里没有这个脚本`);
+      }
+    }
+  }
+}
+
 // 3) engines 下界必须真的能跑（测试用了 import.meta.dirname 与 --test-timeout，都要 20.11+）
 //    以前只比 minor，于是 >=8.11 放行、合法的 >=22.0 反而被拒
 const engines = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).engines || {};
