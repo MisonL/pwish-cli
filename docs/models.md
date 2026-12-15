@@ -10,8 +10,12 @@
 | `gpt-image-1.5` | 190 | GPT Image 1.5 |
 | `gpt-image-1` | 83 | GPT Image 1 |
 | `gemini-2.5` | 154 | Gemini 2.5 Flash Image |
-| `seedream-5-pro` / `-flash` / `5.5` | 78 / 79 / 94 | Seedream 系列 |
+| `seedream-5-pro` | 78 | Seedream 5 Pro |
+| `seedream-5-flash` | 79 | Seedream 5 Flash |
+| `seedream-5.5` | 94 | Seedream 5.5 |
 | `jimeng-4.5` | 41 | 即梦 4.5 |
+| `jimeng-4.0` | 4 | 即梦 4.0 |
+| `google` | 5 | Google 原生生图 |
 | `flux` | 1 | FLUX |
 
 比例：`auto 1:1 2:3 3:2 3:4 4:3 9:16 16:9 970:600`；清晰度：`1K 2K 2K+ 4K`（→ standard/high/super）。

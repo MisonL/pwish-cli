@@ -120,6 +120,26 @@ test("docs/models.md 与 SKILL.md 的 --size 取值都与源码一致（同一�
   }
 });
 
+test("docs/models.md 的模型表与场景文案跟源码一致（漏一个模型就是文档缺陷）", async () => {
+  // 这条以前没有：模型表看起来是完整的，实际漏过 jimeng-4.0 与 google，
+  // 而「改了 models.js 有测试盯着」这句只覆盖 --size/--ratio，漂移不会被发现
+  const { MODELS, SUITE_SCENES } = await import("../src/models.js");
+  const doc = fs.readFileSync(path.join(ROOT, "docs/models.md"), "utf8");
+
+  for (const [key, info] of Object.entries(MODELS)) {
+    const row = doc.split("\n").find((l) => l.startsWith(`| \`${key}\``));
+    assert.ok(row, `docs/models.md 的模型表缺少 ${key}（源码里有）`);
+    assert.ok(row.includes(String(info.id)), `docs/models.md 里 ${key} 的 id 不是 ${info.id}：${row.trim()}`);
+  }
+
+  const sceneLine = doc.split("\n").find((l) => l.includes("电商套图支持"));
+  assert.ok(sceneLine, "docs/models.md 应有套图场景说明");
+  for (const [key, label] of Object.entries(SUITE_SCENES)) {
+    assert.ok(sceneLine.includes(`\`${key}\``), `场景缺少 ${key}`);
+    assert.ok(sceneLine.includes(label), `场景 ${key} 的文案不是「${label}」：${sceneLine.trim()}`);
+  }
+});
+
 test("docs/verification.md 的「已实测」清单每行都带日期，且没有未来日期", () => {
   const readme = fs.readFileSync(path.join(ROOT, "docs/verification.md"), "utf8");
   const start = readme.indexOf("### 已经真实验证过的部分");
