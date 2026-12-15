@@ -46,6 +46,48 @@ pwish download <id> [-o 目录]           # 同上，三种 id 都可重新下�
 pwish queue
 ```
 
+### `--json` 各命令输出什么
+
+加 `--json` 时 **stdout 只有一份 JSON**（进度和提示走 stderr），可以直接 `JSON.parse`。
+失败也是 JSON：`{"error":{"code","message","hint"?}}`，退出码照常。
+
+| 命令 | 输出形状 |
+|---|---|
+| `gen` | 对象：`conversationId` `model` `taskIds` `prompt` `images` `files` `failed` `downloadsFailed` `quota`<br>`images[i]` = `{taskId, url, file}`；`failed[i]` = `{taskId, error}` |
+| `gen -n N` / `batch gen` | 对象：`tool` `model` `total` `ok` `partial` `failed` `skippedExisting` `results` `quota`（中途建单失败再加 `taskIds`、`message`） |
+| 图片工具（`cutout` 等） | 对象：`tool` `images` `files` `downloadsFailed` `quota` |
+| `suite` / `detail` | 对象：`ok` `partial` `taskId` `conversationId` `model` `scenes` `files` `downloadsFailed` `quota` |
+| `batch <工具>` | 对象：`tool` `total` `ok` `partial` `failed` `skippedExisting` `results` `quota` |
+| `history` | 对象：`items` `truncated` `total` `returned`，翻页失败再加 `error:{page,message}` |
+| `show` | 对象：`conversationId` `title` `items` |
+| `task` | **数组**（不是对象）：每项 `taskId` `kind` `found` `state` `progress` `model` `error` `images` `conversationId` |
+| `download` | 对象：`files` `downloadsFailed`；只给 URL 不下载时是 `files: []` 加 `urls` |
+| `quota` | 对象：`userId` `membership` `credits` `models` `designer` `tools` `toolFlags` `free`（`tools` 是「工具 → 剩余次数」的扁平表） |
+| `models` | 对象：模型 key → `{id, family, label, credits}` |
+| `whoami` | 对象：`userId` `vip` `membership` `credits` `apiBase` `configPath` `cached` |
+| `login` | 对象：`ok` `tokenSavedTo` `userId` `vip` |
+| `logout` | 对象：`ok` `loggedOut` `hadToken` |
+| `skill` | 对象：`name` `version` `builtin` `installTarget` `installed` `actions`（`--print` 给 `{path, content}`，`--showpath` 给 `{path}`） |
+| `help` | 对象：`name` `version` `description` `commands` `aliases` `globalFlags` `exitCodes` `errorCodes` `env` |
+| 预留入口（`video` 等） | 对象：`planned` `feature` `label` `usage` `blocker` `need` `alternative` `endpoint` |
+
+三个容易读错的地方：
+
+- **`task --json` 是裸数组**，别的命令都是对象。脚本里别写 `JSON.parse(out).results`。
+- **`quota`**（跑完任务后附带的差额）：`{kind, key, before, remain, spent}`。站点计数常常不随调用
+  递减，`spent: 0` **不代表没扣**——余额以 `pwish quota` 为准。
+- **`results[i]`**（批量逐项）：`file` `ok` `partial` `taskId` `files` `images` `downloadsFailed`。
+  `ok: true` 且 `partial: true` 表示生成成功但没全下下来，**重跑会重新扣额度**，先用 `images` 里的
+  URL 手动补下。`skippedExisting` 是 `--skip-existing` 跳过的条数，`total` 只算本次提交的。
+
+上表按源码逐个核对（`src/cli.js` / `src/help.js` 里 `json(...)` 的实际入参）。改输出时这张表要一起改。
+想自己抽查离线可跑的那些：
+
+```bash
+pwish models --json | head -c 300
+pwish help --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(Object.keys(JSON.parse(s))))'
+```
+
 ### 保留期：任务详情 1 小时，会话更久
 
 站点对**任务详情只保留 1 小时**（工具、生图的 `task <id>` 都一样），超过后报

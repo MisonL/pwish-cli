@@ -303,6 +303,7 @@ pwish queue                       # 服务端队列状态
 | `INVALID_PARAM` | 参数不对：检查 `--ratio/--size/--scenes` 取值 |
 | 错误里带「服务端要求约 N 秒后再试」 | 服务端限流要等的时间超过自动重试上限（30 秒），CLI 直接失败而不是干等。**等一会儿再跑**，别立刻重试，否则又撞限流 |
 | 任何错误 + `--json` | 失败时 stdout 仍是 `{"error":{"code","message"}}`，可直接解析；人看的提示在 stderr |
+| 要写脚本解析输出 | **`task --json` 是裸数组**，别的命令都是对象。各命令的完整字段见仓库 `docs/commands.md` 的「`--json` 各命令输出什么」；`skippedExisting` 只算本次提交，`results[i].partial` 表示生成了但没全下下来（重跑会再扣额度） |
 | `task` / `download` 报「未找到」但刚登录过 | 先确认不是登录失效：token 过期现在会明确报 `UNAUTHORIZED`，不会伪装成「任务已过期」 |
 
 ### 5.0 不知道某个 `error.code` 是什么意思
