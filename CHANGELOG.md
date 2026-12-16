@@ -5,13 +5,26 @@
 
 更早的版本（0.1.0 – 0.23.2）在 [CHANGELOG-archive.md](./CHANGELOG-archive.md)，保留完整历史但不进 npm 包（当前版本记录已占包体积的一半以上）。
 
+## [0.34.64] - 2026-12-16
+
+第 3 轮评审（文档侧）的收尾。
+
+### Docs
+
+- `docs/commands.md` 补 `queue` 一行：透传站点原始载荷，字段随站点变化、**不保证稳定**
+- 修正 0.34.63 条目里的命令名（第三个是 `queue`，不是 `show`）
+
+### Tests
+
+- `test/skill-install.test.js` 的隔离配置目录改用统一收口清理，反复跑不再在 tmp 下堆目录
+
 ## [0.34.63] - 2026-12-16
 
 第 3 轮评审：代码侧无新问题，只剩风格收尾。
 
 ### Changed
 
-- 剩下 3 处 `return json(...), 0;`（models/whoami/show 的 `--json` 分支）统一成两句，
+- 剩下 3 处 `return json(...), 0;`（models / whoami / queue 的 `--json` 分支）统一成两句，
   与上一版拆掉的 7 处一致
 
 ### Tests

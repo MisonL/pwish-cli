@@ -15,9 +15,12 @@ import { fileURLToPath } from "node:url";
 
 const BIN = fileURLToPath(new URL("../bin/pwish.js", import.meta.url));
 
+const tmpDirs = [];
+
 /** 跑真实 CLI 必须隔离：否则会读写真实 ~/.config/pwish，还可能触发 npm 全局安装。 */
 function isolatedEnv() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-skill-"));
+  tmpDirs.push(dir); // 收口统一删，别让反复跑测试在 tmp 下堆目录
   return {
     ...process.env,
     HOME: dir,
@@ -90,4 +93,8 @@ test("skill --install 遇到本地改动过的不覆盖：先拒绝，--force �
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test.after(() => {
+  for (const dir of tmpDirs) fs.rmSync(dir, { recursive: true, force: true });
 });

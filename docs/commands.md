@@ -63,6 +63,7 @@ pwish queue
 | `show` | 对象：`conversationId` `title` `items` |
 | `task` | **数组**（不是对象）：每项 `taskId` `kind` `found` `state` `progress` `model` `error` `images` `conversationId` |
 | `download` | 对象：`files` `downloadsFailed`；只给 URL 不下载时是 `files: []` 加 `urls` |
+| `queue` | 对象：站点原始载荷透传（`running_list` / `queued_list` / `running_count` / `queued_count` / `task_queue_status`），字段随站点变化，**不保证稳定** |
 | `quota` | 对象：`userId` `membership` `credits` `models` `designer` `tools` `toolFlags`。`tools` 是「工具 → 剩余次数」的扁平表；**「免费工具」的标记在 `toolFlags.<工具>.free`**（顶层没有 `free`） |
 | `models` | 对象：模型 key → `{id, family, label, credits}` |
 | `whoami` | 对象：`userId` `vip` `membership` `credits` `apiBase` `configPath` `cached` |
