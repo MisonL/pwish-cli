@@ -209,7 +209,10 @@ async function cmdWhoami(args) {
     configPath: CONFIG_PATH,
     cached,
   };
-  if (args.flags.json) return json(out), 0;
+  if (args.flags.json) {
+    json(out);
+    return 0;
+  }
   say(`用户 ID: ${out.userId ?? "未知"}`);
   say(`身份: ${describeMembership(quota)}`);
   say(`接口: ${out.apiBase}`);
@@ -465,7 +468,10 @@ async function cmdQuota(args) {
 }
 
 function cmdModels(args) {
-  if (args.flags.json) return json(MODELS), 0;
+  if (args.flags.json) {
+    json(MODELS);
+    return 0;
+  }
   say(`${cyan}可用模型（-m / --model 取值）`);
   say(`${dim}  ${"名称".padEnd(20)} ${"ID".padEnd(3)} 说明${reset}`);
   for (const [key, m] of Object.entries(MODELS)) {
@@ -2662,7 +2668,10 @@ function cmdPlanned(key, args, { command } = {}) {
 async function cmdQueue(args) {
   const client = clientFromConfig(args.flags);
   const data = await queueStatus(client);
-  if (args.flags.json) return json(data), 0;
+  if (args.flags.json) {
+    json(data);
+    return 0;
+  }
   const runningList = data?.running_list || [];
   const queuedList = data?.queued_list || [];
   // 原始值是 running/idle 这类状态机词，和「运行中: 0」并列会让人以为自相矛盾

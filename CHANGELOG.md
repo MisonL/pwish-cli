@@ -5,6 +5,19 @@
 
 更早的版本（0.1.0 – 0.23.2）在 [CHANGELOG-archive.md](./CHANGELOG-archive.md)，保留完整历史但不进 npm 包（当前版本记录已占包体积的一半以上）。
 
+## [0.34.63] - 2026-12-16
+
+第 3 轮评审：代码侧无新问题，只剩风格收尾。
+
+### Changed
+
+- 剩下 3 处 `return json(...), 0;`（models/whoami/show 的 `--json` 分支）统一成两句，
+  与上一版拆掉的 7 处一致
+
+### Tests
+
+- `test/skill-install.test.js` 去掉用例里重复的动态导入与局部 `bin`（CodeQL 4 条告警）
+
 ## [0.34.62] - 2026-12-16
 
 第 2 轮评审（复验 + 只在改动附近找新问题）的结果。
