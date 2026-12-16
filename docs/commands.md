@@ -58,7 +58,7 @@ pwish queue
 | `gen -n N` / `batch gen` | 对象：`tool` `conversationId` `model` `total` `ok` `partial` `failed` `skipped` `skippedExisting` `downloadsFailed` `results` `quota`，记账没落成时多一个 `ledgerWriteFailed: true` |
 | 图片工具（`cutout` 等） | 对象：`tool` `taskId` `images` `files` `downloadsFailed` `quota` |
 | `suite` / `detail` | 对象：`ok` `partial` `taskId` `conversationId` `model` `scenes` `files` `downloadsFailed` `quota` |
-| `batch <工具>` | 对象：`tool` `total` `ok` `partial` `failed` `skipped` `skippedExisting` `results` `quota`，记账没落成时多 `ledgerWriteFailed` |
+| `batch <工具>` | 对象：`tool` `total` `ok` `partial` `failed` `skipped` `skippedExisting` `downloadsFailed` `results` `quota`，记账没落成时多 `ledgerWriteFailed` |
 | `history` | 对象：`items` `truncated` `total` `returned`，翻页失败再加 `error:{page,code,message}` |
 | `show` | 对象：`conversationId` `title` `items` |
 | `task` | **数组**（不是对象）：每项 `taskId` `kind` `found` `state` `progress` `model` `error` `images` `conversationId` |

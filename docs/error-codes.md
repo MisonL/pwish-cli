@@ -46,7 +46,8 @@ stderr 列出已建任务 id，`--json` 下 stdout 是
 
 **`batch` 的处理清单写不进去时退 7**：图片本身处理成功，但 `--skip-existing` 下次认不出这些文件，
 重跑会重复提交、重复扣额度。`--json` 里带 `ledgerWriteFailed: true`。
-**同一批里还有失败项时退出码是 1**（失败优先），此时靠 `ledgerWriteFailed` 字段判断记账问题。
+**同一批里还有失败项时退出码是 1**（失败优先于记账），此时靠 `ledgerWriteFailed` 字段判断记账问题。
+批量里的优先级顺序是 **额度耗尽 5 → 有失败项 1 → 部分成功 7 → 干净 0**。
 
 **额度不足是 5（批量也是）**：`batch <工具>` / `batch gen` 撞到额度会立刻停手，退出码同为 5，
 `--json` 里 `failed`/`skipped` 给出停在哪。**不是 2**：`QUOTA_EXCEEDED`（本地预检）和 `CREDIT_NOT_ENOUGH` /

@@ -492,12 +492,18 @@ function cmdSkill(args) {
 
   if (args.flags.print) {
     // --json 时把正文塞进字段：直接打印 markdown 会让脚本的 JSON.parse 炸掉
-    if (args.flags.json) return json({ path: builtin, content: fs.readFileSync(builtin, "utf8") }), 0;
+    if (args.flags.json) {
+      json({ path: builtin, content: fs.readFileSync(builtin, "utf8") });
+      return 0;
+    }
     say(fs.readFileSync(builtin, "utf8"));
     return 0;
   }
   if (args.flags.showpath) {
-    if (args.flags.json) return json({ path: builtin }), 0;
+    if (args.flags.json) {
+      json({ path: builtin });
+      return 0;
+    }
     say(builtin);
     return 0;
   }
@@ -540,7 +546,10 @@ function cmdSkill(args) {
     } finally {
       fs.rmSync(staged, { force: true });
     }
-    if (args.flags.json) return json({ installed: true, path: realTarget }), 0;
+    if (args.flags.json) {
+      json({ installed: true, path: realTarget });
+      return 0;
+    }
     log(`${green}✓${reset} skill 已安装 → ${realTarget}`);
     log(`现在告诉 agent「用 pwish skill 生成一张电商图」即可。`);
     return 0;
@@ -1225,7 +1234,7 @@ async function cmdBatch(args) {
       if (args.flags.json) {
         // 形状与正常路径对齐（多 skipped/downloadsFailed 两个恒为空数组/0 的字段），
         // 脚本不必为「本轮全跳过」这一个分支写特例；quota 这次没有建任务，不附
-        return json({
+        json({
           tool: name,
           total: alreadyDone.length,
           ok: 0,
@@ -1236,7 +1245,8 @@ async function cmdBatch(args) {
           downloadsFailed: [],
           results: [],
           message: msg,
-        }), 0;
+        });
+        return 0;
       }
       say(`${green}✓${reset} ${msg}`);
       return 0;
@@ -1631,8 +1641,9 @@ async function cmdGenBatch(args) {
     if (!workInputs.length) {
       const msg = `${genAlready.length} 张都已处理过（清单：${manifestPath(outDir)}），本次不提交任何任务`;
       if (args.flags.json) {
-        return json({
+        json({
           tool: "gen",
+          model: model.key,
           total: genAlready.length,
           ok: 0,
           partial: 0,
@@ -1642,7 +1653,8 @@ async function cmdGenBatch(args) {
           downloadsFailed: [],
           results: [],
           message: msg,
-        }), 0;
+        });
+        return 0;
       }
       say(`${green}✓${reset} ${msg}`);
       return 0;
@@ -1749,6 +1761,7 @@ async function cmdGenBatch(args) {
         args.flags.json ? log(line) : say(line);
         if (isQuotaExhausted(err)) {
           stopped = true;
+          quotaStopped = true;
           const note = `${yellow}! 额度已用完，剩余任务跳过${reset}`;
           args.flags.json ? log(note) : say(note);
         }
@@ -2539,7 +2552,10 @@ async function cmdShow(args) {
     state: item.state ?? item.status,
     images: imagesOf(item).map((i) => i.url),
   }));
-  if (args.flags.json) return json({ conversationId: convId, title: data?.title, items }), 0;
+  if (args.flags.json) {
+    json({ conversationId: convId, title: data?.title, items });
+    return 0;
+  }
   say(`${cyan}${data?.title || "(无标题)"}  ${convId}`);
   // 空会话以前只打一行标题，让人以为命令没跑完
   if (!items.length) {
@@ -2679,7 +2695,10 @@ function cmdLogout(args = {}) {
   const had = Boolean(loadConfig().token);
   saveConfig({ token: "" });
   // --json 下 stdout 只能有 JSON，否则脚本解析会炸
-  if (args.flags?.json) return json({ ok: true, loggedOut: true, hadToken: had }), 0;
+  if (args.flags?.json) {
+    json({ ok: true, loggedOut: true, hadToken: had });
+    return 0;
+  }
   say(had ? "已清除本地登录态" : "本来就没有登录态，已确认清除");
   return 0;
 }
