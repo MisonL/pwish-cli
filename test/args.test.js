@@ -195,3 +195,37 @@ test("短选项带 = 的布尔分支也记重复（-v=0 -v）", () => {
   assert.deepEqual(parseArgs(["-v=0", "-v"]).repeated, ["v"]);
   assert.deepEqual(parseArgs(["-v"]).repeated, []);
 });
+
+test("skill --install 遇到本地改动过的不覆盖：先拒绝，--force 才备份再写", async () => {
+  // 覆盖目标前必须让用户知情：本地改过的 SKILL.md 被静默冲掉等于丢工作
+  const { spawnSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const fs = await import("node:fs");
+
+  const bin = fileURLToPath(new URL("../bin/pwish.js", import.meta.url));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pwish-skill-exists-"));
+  const target = path.join(dir, "pwish", "SKILL.md");
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, "我自己改过的一行\n");
+  try {
+    const plain = spawnSync(process.execPath, [bin, "skill", "--install", "--dir", dir], {
+      encoding: "utf8",
+      env: isolatedEnv(),
+    });
+    assert.notEqual(plain.status, 0, "内容不同时不该直接覆盖");
+    assert.match(plain.stderr, /--force/, "要提示加 --force");
+    assert.equal(fs.readFileSync(target, "utf8"), "我自己改过的一行\n", "拒绝时原文件不动");
+
+    const forced = spawnSync(process.execPath, [bin, "skill", "--install", "--dir", dir, "--force"], {
+      encoding: "utf8",
+      env: isolatedEnv(),
+    });
+    assert.equal(forced.status, 0, forced.stderr);
+    assert.equal(fs.readFileSync(`${target}.bak`, "utf8"), "我自己改过的一行\n", "原内容要备份到 .bak");
+    assert.match(fs.readFileSync(target, "utf8"), /^---\nname: pwish/m, "新内容写进去了");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

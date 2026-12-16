@@ -289,7 +289,7 @@ pwish queue                       # 服务端队列状态
 
 | 现象 / 错误码 | 处理 |
 |---|---|
-| **退出码 5**（`CREDIT_NOT_ENOUGH` / `DAILY_LIMIT_EXCEEDED` / `QUOTA_EXCEEDED`） | **换参数重试不会变好**：要么换便宜模型/减少张数，要么让用户充值。看到 5 就别原样重跑 |
+| **退出码 5**（`CREDIT_NOT_ENOUGH` / `DAILY_LIMIT_EXCEEDED` / `QUOTA_EXCEEDED`，`batch` 里也一样） | **换参数重试不会变好**：要么换便宜模型/减少张数，要么让用户充值。看到 5 就别原样重跑 |
 | `CREDIT_NOT_ENOUGH` | 算粒不足。减少张数/换便宜模型（`gpt-image-2`、`nano-banana-2-lite`），或让用户充值 |
 | `DAILY_LIMIT_EXCEEDED` | 今日免费额度用完，换模型或升级会员。**不要替用户承诺「明天就恢复」**——回补规则以站点为准 |
 | `INVALID_WORDS` / `IMAGE_POLICY_VIOLATION` | 提示词/图片违规。**改写提示词**（去掉品牌名、真人明星、敏感词），不要原样重试 |

@@ -152,7 +152,7 @@ test("--json=true 与 --json 一样输出错误 JSON；-- 之后的 --json 不�
   const inline = await runCLIAsync(["gen", "--json=true"], env);
   assert.equal(inline.status, 2);
   assert.ok(inline.stdout.trim().startsWith("{"), `--json=true 也要有 JSON，实际 stdout=${JSON.stringify(inline.stdout)}`);
-  assert.equal(JSON.parse(inline.stdout).error.code.length > 0, true);
+  assert.equal(JSON.parse(inline.stdout).error.code, "NO_PROMPT", "--json=true 时错误码必须与真实原因一致");
 
   const off = await runCLIAsync(["gen", "--json=0"], env);
   assert.equal(off.stdout.trim(), "", "--json=0 是关闭，不该输出 JSON");
@@ -160,7 +160,8 @@ test("--json=true 与 --json 一样输出错误 JSON；-- 之后的 --json 不�
   // `--` 之后是位置参数：不是 json 开关（用本地就失败的命令，别触网）
   const positional = await runCLIAsync(["gen", "--", "--json"], env);
   assert.doesNotMatch(positional.stdout, /^\s*\{/, "位置参数 --json 不该被当成开关");
-  assert.ok(bin.length > 0);
+  // 它被当成提示词的取值：没登录所以退 3（不是「参数错 2」），关键是 stdout 别出 JSON
+  assert.equal(positional.status, 3, "位置参数 --json 当提示词用，没登录退 3");
 });
 
 test("额度不足退 5（不是参数错误 2）：改参数重试不会变好", async (t) => {
@@ -202,5 +203,28 @@ test("参数写错要报 2，不能被「未登录 3」掩盖（校验顺序）"
     assert.equal(code, 2, `${argv.join(" ")} 应当退 2（用法错），实际 ${code}：${caught.message}`);
     assert.ok(caught instanceof UserError);
     assert.doesNotMatch(caught.message, /未登录|NO_TOKEN/, `不该被登录态掩盖：${caught.message}`);
+  }
+});
+
+test("--json 的错误信封带 hint（脚本看不到 stderr 也能拿到修复建议）", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-hint-"));
+  const img = path.join(dir, "a.png");
+  fs.writeFileSync(img, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]));
+  const env = {
+    HOME: dir,
+    PWISH_CONFIG_DIR: path.join(dir, "cfg"),
+    PWISH_API_BASE: "http://127.0.0.1:1/api",
+    PWISH_NO_AUTO_UPGRADE: "1",
+    PWISH_TOKEN: "v2,10000001,482,0123456789abcdef0123456789abcdef",
+  };
+  try {
+    // detail 缺 --selling：NO_SELLING 带 hint
+    const res = await runCLIAsync(["detail", "-i", img, "--json"], env);
+    assert.equal(res.status, 2);
+    const payload = JSON.parse(res.stdout);
+    assert.equal(payload.error.code, "NO_SELLING");
+    assert.match(payload.error.hint || "", /--selling/, `hint 要带上修复建议：${res.stdout}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -45,6 +45,52 @@ test("quotaDelta 的 stale 标记能在计数不更新时提醒脚本", async ()
 });
 
 test("quota --json 的 toolFlags 标出免扣费工具（脚本别拿 0 判不可用）", async () => {
+  // 用例名说的是「quota --json 的载荷」，所以必须真的跑一次并解析，不能只测 isFreeTool
+  {
+    const { main } = await import("../src/cli.js");
+    const { setFetch, resetFetch } = await import("../src/net.js");
+    const chunks = [];
+    const orig = process.stdout.write.bind(process.stdout);
+    process.stdout.write = (c) => {
+      chunks.push(String(c));
+      return true;
+    };
+    const saved = process.env.PWISH_TOKEN;
+    process.env.PWISH_TOKEN = "v2,10000001,482,0123456789abcdef0123456789abcdef";
+    const body = JSON.stringify({
+      status: 200,
+      data: {
+        image_cutout: 3,
+        document_conversion_num: 0,
+        image_document_remove_watermark_num: 0,
+        vip: "0",
+        models: {},
+      },
+    });
+    setFetch(async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => "application/json" },
+      json: async () => JSON.parse(body),
+      text: async () => body,
+    }));
+    let code;
+    try {
+      code = await main(["quota", "--json"]);
+    } finally {
+      process.stdout.write = orig;
+      resetFetch();
+      if (saved === undefined) delete process.env.PWISH_TOKEN;
+      else process.env.PWISH_TOKEN = saved;
+    }
+    assert.equal(code, 0);
+    const payload = JSON.parse(chunks.join(""));
+    assert.equal(payload.toolFlags.convert.free, true, "convert 要标 free");
+    assert.equal(payload.toolFlags.cutout.free, false, "cutout 不是免费工具");
+    assert.equal(typeof payload.tools, "object", "tools 是「工具 → 剩余次数」的扁平表");
+    assert.ok(!("free" in payload), "顶层没有 free 字段（免费标记在 toolFlags 里）");
+  }
+
   const { isFreeTool } = await import("../src/quota.js");
   // convert / dewatermark 实测不扣次数：计数恒为 0 但功能可用，只看数字的脚本会误判
   for (const tool of ["convert", "dewatermark"]) {

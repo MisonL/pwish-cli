@@ -91,7 +91,9 @@ export async function pollTask(
     }
     await new Promise((r) => setTimeout(r, pollDelay(intervalMs)));
   }
-  if (last && isDoneState(Number(last.state), last)) return last;
+  // 兜底这一拍也要和主循环同口径（state ?? status）：只回 status 的任务
+  // 在「刚好超时」时会被判成未完成，把已到的结果丢掉
+  if (last && isDoneState(Number(last.state ?? last.status ?? 0), last)) return last;
   const timeoutErr = new Error(
     `等待超时（${Math.round(timeoutMs / 1000)}s）。任务可能仍在服务端排队，稍后用 \`pwish task <task_id>\` 查询。`,
   );
@@ -383,12 +385,22 @@ export function assertSafeUrl(raw) {
       bad.code = "BAD_URL";
       throw bad;
   }
-  if (parsed.protocol !== "https:") throw new Error(`只允许 https 结果地址：${parsed.protocol}`);
+  if (parsed.protocol !== "https:") {
+    const e = new Error(`只允许 https 结果地址：${parsed.protocol}`);
+    e.code = "BAD_URL"; // 带 code 才会被判成「不该重试」
+    throw e;
+  }
   // 只允许默认端口。白名单是「可注册域后缀」，不放宽端口的话
   // https://picwish.cn:6379/ 这类地址会被放行——它仍然是 https，但打的是别的服务。
-  if (parsed.port) throw new Error(`结果地址不允许指定端口：${parsed.port}`);
+  if (parsed.port) {
+    const e = new Error(`结果地址不允许指定端口：${parsed.port}`);
+    e.code = "BAD_URL";
+    throw e;
+  }
   if (!ALLOWED_HOSTS.some((re) => re.test(parsed.hostname))) {
-    throw new Error(`结果地址域名不在白名单：${parsed.hostname}`);
+    const e = new Error(`结果地址域名不在白名单：${parsed.hostname}`);
+    e.code = "BAD_URL";
+    throw e;
   }
   return parsed.toString();
 }
@@ -515,10 +527,24 @@ export async function downloadImage(url, outDir, basename, fallbackExt = ".png",
   // 长文件名会把时间戳截掉，两次运行就写同一个文件（静默覆盖）。
   const file = path.join(outDir, `${fitName(sanitizeName(basename))}${ext}`);
   let res;
+  // timeoutMs 是**这一次下载**的总预算，不是每一跳的预算：以前每跳各给一份完整的
+  // timeoutMs，6 跳重定向就是 6 倍，外层算好的 240s 总预算完全失效
+  const deadline = Date.now() + timeoutMs;
+  const leftMs = () => deadline - Date.now();
+  // 余量不足时直接按超时上报（外层已用满预算）
+  const nextTimeout = () => {
+    const left = leftMs();
+    if (left <= 0) {
+      const t = new Error(`下载超时（${Math.round(timeoutMs / 1000)}s）`);
+      t.name = "TimeoutError";
+      throw t;
+    }
+    return left;
+  };
   try {
     // 不自动跟随重定向：白名单只校验了首跳，302 可以把请求带到任意主机（含内网）。
     // 每一跳都重新走 assertSafeUrl 再决定是否继续。
-    res = await netFetch(safeUrl, { signal: AbortSignal.timeout(timeoutMs), redirect: "manual" });
+    res = await netFetch(safeUrl, { signal: AbortSignal.timeout(nextTimeout()), redirect: "manual" });
     let hops = 0;
     // 基准必须是「上一跳的地址」：用初始 safeUrl 解析相对 Location 会请求到错误路径
     // （CDN 常见 `Location: /new/path`），有效图片直接下载失败
@@ -526,7 +552,7 @@ export async function downloadImage(url, outDir, basename, fallbackExt = ".png",
     while (res.status >= 300 && res.status < 400 && res.headers?.get?.("location") && hops < 5) {
       hops += 1;
       current = assertSafeUrl(new URL(res.headers.get("location"), current).toString());
-      res = await netFetch(current, { signal: AbortSignal.timeout(timeoutMs), redirect: "manual" });
+      res = await netFetch(current, { signal: AbortSignal.timeout(nextTimeout()), redirect: "manual" });
     }
     if (res.status >= 300 && res.status < 400) {
       const loop = new Error(`结果地址重定向次数过多：${scrubText(safeUrl.slice(0, 120))}`);

@@ -256,3 +256,37 @@ test("batch gen --skip-existing：跳过已处理的图，且提示词不会错�
   assert.equal(creates.length, before + 1, "只应多建一个任务");
   assert.equal(creates.at(-1).body.prompt, "给 b 的提示词", "提示词必须跟着对应的图走，不能错位");
 });
+
+test("batch gen 全跳过时 JSON 与正常路径同形（含 skipped / downloadsFailed）", async (t) => {
+  // 工具批量那一侧修过一次，gen 侧漏了同样的字段，脚本要对全跳过写特例
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-genallskip-"));
+  const photos = path.join(dir, "photos");
+  fs.mkdirSync(photos);
+  const img = path.join(photos, "a.png");
+  fs.writeFileSync(img, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  t.after(() => {
+    resetFetch();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const svc = fakeService();
+  setFetch(svc.impl);
+
+  const { manifestPath, saveManifest } = await import("../src/manifest.js");
+  const { inputFingerprint } = await import("../src/manifest.js");
+  const outDir = path.join(dir, "out");
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.mkdirSync(path.dirname(manifestPath(outDir)), { recursive: true, mode: 0o700 });
+  const m = { version: 1, done: {} };
+  // gen 的指纹带模型：密钥是 `gen:<模型 key>`，默认模型 gemini-3
+  m.done[inputFingerprint(img, "gen:gemini-3")] = { at: new Date().toISOString(), tool: "gen", file: img };
+  saveManifest(outDir, m);
+
+  const res = await withEnv(() => runCLI(["batch", "gen", photos, "--prompt", "白底", "-o", outDir, "--skip-existing", "--json"]));
+  assert.equal(res.code, 0, res.out);
+  const payload = JSON.parse(res.out);
+  for (const k of ["tool", "total", "ok", "partial", "failed", "skipped", "skippedExisting", "downloadsFailed", "results"]) {
+    assert.ok(k in payload, `全跳过时缺字段 ${k}：${res.out}`);
+  }
+  assert.equal(payload.skippedExisting, 1);
+  assert.deepEqual(payload.downloadsFailed, []);
+});

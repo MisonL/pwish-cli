@@ -232,3 +232,60 @@ test("--dry-run 早退时不留中断钩子（同进程多次调用不会刷上�
   runInterruptHook();
   assert.equal(mine, 1, "早退路径不能留下 main 自己的钩子");
 });
+
+test("batch 里额度耗尽：退出码 5（和单图一致），不是笼统的 1", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-bquota-"));
+  const photos = path.join(dir, "photos");
+  const outDir = path.join(dir, "out");
+  fs.mkdirSync(photos);
+  fs.writeFileSync(path.join(photos, "a.png"), PNG);
+  fs.writeFileSync(path.join(photos, "b.png"), PNG);
+  t.after(() => {
+    resetFetch();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  setFetch(async (url, init = {}) => {
+    const u = String(url);
+    const json = (obj) => ({ ok: true, status: 200, text: async () => JSON.stringify(obj) });
+    if (u.includes("vips/all-free-counts")) return json({ status: 200, data: { vip: "0", cutout_num: "50" } });
+    if (u.includes("authorizations/oss")) {
+      const body = JSON.parse(init.body);
+      return json({
+        status: 200,
+        data: {
+          bucket: "picwishsz",
+          endpoint: "oss-cn-shenzhen.aliyuncs.com",
+          objects: Object.fromEntries((body.filenames || []).map((n) => [n, `pub/${n}`])),
+          credential: { access_key_id: "id", access_key_secret: "sec", security_token: "tok" },
+        },
+      });
+    }
+    if (u.startsWith(OSS)) return json({ data: { resource_id: "rid" } });
+    // 建任务就回「算粒不足」：批量应当熔断，并把退出码给成 5
+    return json({ status: 15546, message: "insufficient VIP balance" });
+  });
+
+  let out = "";
+  setSink((c) => {
+    out += c;
+  });
+  const saved = { token: process.env.PWISH_TOKEN, base: process.env.PWISH_API_BASE };
+  process.env.PWISH_TOKEN = "v2,10000001,482,0123456789abcdef0123456789abcdef";
+  process.env.PWISH_API_BASE = "http://127.0.0.1:1/api";
+  let code;
+  try {
+    code = (await main(["batch", "cutout", photos, "-o", outDir, "--json"])) ?? 0;
+  } finally {
+    setSink(null);
+    if (saved.token === undefined) delete process.env.PWISH_TOKEN;
+    else process.env.PWISH_TOKEN = saved.token;
+    if (saved.base === undefined) delete process.env.PWISH_API_BASE;
+    else process.env.PWISH_API_BASE = saved.base;
+  }
+  assert.equal(code, 5, `额度耗尽应退 5，实际 ${code}\n${out}`);
+  const payload = JSON.parse(out.slice(out.indexOf("{")));
+  // 第一个撞到额度就熔断：另一个进 skipped（不是 failed），这正是「别把剩下的都撞一遍」
+  assert.equal(payload.failed, 1, "第一件失败");
+  assert.equal(payload.skipped, 1, "熔断后剩下的记为 skipped");
+});

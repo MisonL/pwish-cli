@@ -37,6 +37,10 @@ const DEFAULTS = {
 export function loadConfig() {
   let file = {};
   if (fs.existsSync(CONFIG_PATH)) {
+    // 读的时候就收紧一次：历史遗留的 0644（或别的工具建的）配置里含 token，
+    // 光靠 saveConfig 纠正的话，只读命令永远等不到那次纠正
+    tightenPerms(CONFIG_PATH, 0o600);
+    tightenPerms(CONFIG_DIR, 0o700);
     try {
       file = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
       if (!file || typeof file !== "object" || Array.isArray(file)) throw new Error("格式不正确");
@@ -94,8 +98,16 @@ export function saveConfig(patch) {
   const fd = fs.openSync(tmp, "wx", 0o600);
   try {
     fs.writeFileSync(fd, `${JSON.stringify(next, null, 2)}\n`);
-  } finally {
     fs.closeSync(fd);
+  } catch (err) {
+    // 磁盘满/中断：临时文件里是含 token 的明文，绝不能留在配置目录
+    try {
+      fs.closeSync(fd);
+    } catch {
+      /* 已经关了 */
+    }
+    fs.rmSync(tmp, { force: true });
+    throw err;
   }
   fs.renameSync(tmp, CONFIG_PATH);
   try {

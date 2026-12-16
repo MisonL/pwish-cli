@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { UserError } from "./config.js";
+import { ApiError } from "./api.js";
 import { netFetch } from "./net.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -132,6 +133,11 @@ async function performUpload(client, abs, prefix) {
     body: { filenames: [name], object_prefix: prefix },
   });
   const data = auth.data;
+  // 授权接口少回 data 时不能直接解引用：TypeError 是「服务端回了怪东西」，
+  // 不是参数错，别让它落到退出码 2
+  if (!data || typeof data !== "object") {
+    throw new ApiError("上传授权响应缺少 data 字段", { code: "BAD_RESPONSE" });
+  }
   const key = data.objects?.[name];
   // 这里绝不能把整个响应体打进错误信息：data 里带 credential（access_key_secret /
   // security_token），一旦进 stderr/CI 日志/工单截图就是真实凭据外泄。只给字段名。

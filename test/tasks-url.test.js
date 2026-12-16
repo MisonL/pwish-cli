@@ -231,3 +231,53 @@ test("writeFileUnique 在 240 字节超长名上也不超文件系统上限（�
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("白名单/协议/端口三条分支都带 BAD_URL，不会被当成可重试", async () => {
+  const { assertSafeUrl } = await import("../src/tasks.js");
+  const { isRetryableDownloadError } = await import("../src/cli.js").catch(() => ({}));
+  for (const url of ["http://aliyuncs.com/a.png", "https://aliyuncs.com:8080/a.png", "https://evil.com/a.png"]) {
+    let err = null;
+    try {
+      assertSafeUrl(url);
+    } catch (e) {
+      err = e;
+    }
+    assert.ok(err, `${url} 应当被拒`);
+    assert.equal(err.code, "BAD_URL", `${url} 的错误要带 BAD_URL：${err.message}`);
+  }
+});
+
+test("下载的总预算是「整张图」的，不是每一跳各给一份", async (t) => {
+  // 以前每跳重定向都重新拿一份 timeoutMs（6 跳 = 6 倍），外层算好的总预算失效
+  const { downloadImage } = await import("../src/tasks.js");
+  const { setFetch, resetFetch } = await import("../src/net.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-hop-"));
+  t.after(() => {
+    resetFetch();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  // 永远回 302，逐步拖时间；总预算 300ms，若每跳重置就会远超这个数
+  let calls = 0;
+  setFetch(async () => {
+    calls += 1;
+    await new Promise((r) => setTimeout(r, 120));
+    return {
+      status: 302,
+      headers: { get: (k) => (k.toLowerCase() === "location" ? "https://aliyuncs.com/next.png" : null) },
+    };
+  });
+  const started = Date.now();
+  let err = null;
+  try {
+    await downloadImage("https://aliyuncs.com/a.png", dir, "x", ".png", { timeoutMs: 300 });
+  } catch (e) {
+    err = e;
+  }
+  const elapsed = Date.now() - started;
+  assert.ok(err, "应当失败（预算用尽或跳转过多）");
+  // 预算 300ms、每跳 120ms：正解在第 4 跳前就用尽预算（约 360ms）；
+  // 若每跳各给一份预算，会跑满 5 跳再报「重定向过多」（约 720ms）
+  assert.ok(elapsed < 550, `总耗时应受 300ms 预算约束，实际 ${elapsed}ms`);
+  assert.ok(calls <= 4, `预算用尽后不该继续发请求，实际发了 ${calls} 次`);
+});

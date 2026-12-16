@@ -45,11 +45,22 @@ export function isGlobalInstall(url = import.meta.url, env = process.env) {
   const asPath = toFsPath(u);
   const globalPrefix = env.npm_config_prefix || env.PREFIX || "";
   if (globalPrefix && asPath.startsWith(globalPrefix)) return true;
-  // 拿不到前缀时按常见全局路径判断（nvm / Homebrew / 系统 node 全局 lib / Windows AppData）
-  // 注意别把分隔符写进分支里：`[\/\\][\/\\]npm` 这种等于要求两个连续分隔符，永远不匹配
-  return /[\/\\](lib[\/\\]node_modules|\.nvm[\/\\]versions[\/\\]node[\/\\]|npm-global|npm|pnpm)[\/\\]/i.test(
-    asPath,
-  );
+  // 拿不到前缀时按常见全局路径判断（nvm / Homebrew / 系统 node 全局 lib / Windows AppData）。
+  // 这里**不能**只要求路径里出现 `/npm/` 段：`~/npm/proj/node_modules/pwish-cli` 是项目内安装，
+  // 但它前面恰好有个叫 npm 的目录，会被误判成全局、进而静默执行全局安装。
+  // 只有「node_modules 前面紧跟着 lib」（/usr/local/lib/node_modules、
+  // nvm/versions/node/vX/lib/node_modules、Homebrew 的 libexec/lib/node_modules）
+  // 或 Windows 的 npm 全局目录、以及 nvm 的版本目录前缀才算全局。
+  const globalMarkers = [
+    /[\/\\]lib[\/\\]node_modules[\/\\]pwish-cli[\/\\]/i,
+    /[\/\\]\.nvm[\/\\]versions[\/\\]node[\/\\]/i,
+    /[\/\\]npm-global[\/\\]/i,
+    // pnpm 的全局目录：~/Library/pnpm/global/<ver>/ 与 ~/.pnpm-global/
+    /[\/\\]pnpm[\/\\]global[\/\\]/i,
+    /[\/\\]\.pnpm-global[\/\\]/i,
+    /[\/\\]AppData[\/\\]Roaming[\/\\]npm[\/\\]node_modules[\/\\]pwish-cli[\/\\]/i,
+  ];
+  return globalMarkers.some((re) => re.test(asPath));
 }
 
 /** file:// URL → 本地路径（Windows 下还会去掉 /C: 的前导斜杠）。 */
@@ -480,7 +491,11 @@ export async function runUpgradeCheck({
   }
   // 安装真跑起来了就**不**释放：锁留给那个 detached 的 npm，别的进程靠 pid 判活。
   // 没跑起来（或注入的假 install 没有子进程）才释放，否则一把死锁会挡住后续所有升级。
-  if (!started || !pidAlive(readLock(lock.lockFile)?.installPid)) lock.release();
+  // started=true 说明 npm 真在 detached 跑：即使没记下 pid（child.pid 缺失等），
+  // 也不能释放锁，否则另一个进程会再起一个并发的 npm i -g。死锁由 stale（按 mtime）
+  // 的接管机制兜底，不会永久卡住。
+  const installPid = started ? readLock(lock.lockFile)?.installPid : null;
+  if (!started || (installPid && !pidAlive(installPid))) lock.release();
   if (!started) {
     writeCache(cacheFile, { ...readCache(cacheFile), latest, attemptedFor: latest, failedAt: now });
     return {

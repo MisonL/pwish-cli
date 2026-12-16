@@ -1180,7 +1180,10 @@ async function cmdBatch(args) {
   // 清单总是读、成功后总是记账：只在带 --skip-existing 时才「跳过」。
   // 反过来（只有带 flag 才记账）会让功能在最需要的场景失效——用户没加 flag 就跑、
   // 中途中断，重跑时清单是空的，什么都跳过不了。
-  const manifestDir = args.flags.out || args.flags.o || loadConfig().outDir;
+  // 必须和落盘用的 outDir 用同一套解析（含 ~ 展开）：只用原始串的话，
+  // `-o "~/图"` 的清单键落在 <cwd>/~/图 的哈希上、图片落在 $HOME/图，
+  // 之后换个写法重跑 --skip-existing 就认不出旧记录，重复提交、重复扣额度
+  const manifestDir = expandHome(args.flags.out || args.flags.o || loadConfig().outDir);
   const manifest = loadManifest(manifestDir);
   let recorded = 0;
   // 边跑边记：Ctrl-C / SIGTERM 时最多丢「正在处理的那几张」，而不是整批都不记账
@@ -1273,6 +1276,7 @@ async function cmdBatch(args) {
   const results = [];
   let cursor = 0;
   let stopped = false;
+  let quotaStopped = false; // 因额度耗尽中止：退出码要像单图那样给 5，而不是笼统的 1
   const startedAt = Date.now();
   // 输出目录只解析一次：每个 worker 都调会共用同一个探针文件互相 truncate/rm
   const batchOutDir = resolveOutDir(args, { willDownload: !args.flags["no-download"] });
@@ -1343,6 +1347,7 @@ async function cmdBatch(args) {
         showBatchProgress();
         if (isQuotaExhausted(err)) {
           stopped = true;
+          quotaStopped = true;
           const note = `${yellow}! 额度已用完，剩余任务跳过${reset}`;
           args.flags.json ? log(note) : say(note);
         }
@@ -1386,6 +1391,7 @@ async function cmdBatch(args) {
       quota: await quotaDelta(client, { kind: "tool", key: name, before: quota }),
       ...(ledgerLost ? { ledgerWriteFailed: true } : {}),
     });
+    if (quotaStopped) return 5;
     if (failed || skipped) return 1;
     return partial || downloadsFailed.length || ledgerLost ? 7 : 0;
   }
@@ -1412,6 +1418,8 @@ async function cmdBatch(args) {
   if (ledgerLost) {
     say(`${yellow}! 处理清单没写进去（本批结果不受影响）——下次 --skip-existing 认不出这些文件，会重复提交、重复扣额度${reset}`);
   }
+  // 额度耗尽要给 5（和单图一致）：脚本看到 5 知道该充值/换模型，看到 1 会以为是任务本身坏了
+  if (quotaStopped) return 5;
   if (failed || skipped) return 1;
   if (partial || downloadsFailed.length) return 7;
   if (ledgerLost) return 7;
@@ -1629,7 +1637,9 @@ async function cmdGenBatch(args) {
           ok: 0,
           partial: 0,
           failed: 0,
+          skipped: 0,
           skippedExisting: genAlready.length,
+          downloadsFailed: [],
           results: [],
           message: msg,
         }), 0;
@@ -1669,6 +1679,7 @@ async function cmdGenBatch(args) {
   const results = [];
   let cursor = 0;
   let stopped = false;
+  let quotaStopped = false; // 因额度耗尽中止：退出码要像单图那样给 5，而不是笼统的 1
   const worker = async () => {
     while (!stopped && cursor < workInputs.length) {
       const index = cursor++;
@@ -1776,6 +1787,7 @@ async function cmdGenBatch(args) {
       quota: await quotaDelta(client, { kind: "model", key: model.key, before: quota }),
       ...(genLedgerLost ? { ledgerWriteFailed: true } : {}),
     });
+    if (quotaStopped) return 5;
     if (failed || skipped) return 1;
     return partial || downloadsFailed.length || genLedgerLost ? 7 : 0;
   }
@@ -1797,6 +1809,8 @@ async function cmdGenBatch(args) {
   if (genLedgerLost) {
     say(`${yellow}! 处理清单没写进去（本批结果不受影响）——下次 --skip-existing 认不出这些图，会重复提交、重复扣额度${reset}`);
   }
+  // 额度耗尽要给 5（和单图一致）：脚本看到 5 知道该充值/换模型
+  if (quotaStopped) return 5;
   if (failed || skipped) return 1;
   // partial（部分张失败）与整批下载失败一样，都是「部分成功」→ 7
   if (partial || downloadsFailed.length) return 7;
@@ -1812,7 +1826,10 @@ async function cmdGen(args) {
     prompt = fs.readFileSync(pf, "utf8").trim();
   }
   else if (!prompt && !process.stdin.isTTY) prompt = await readStdin();
-  if (!prompt) throw new UserError('缺少提示词。用法：pwish gen "一张白底商品图，简约风格" -i ./product.jpg');
+  if (!prompt) {
+    // 码要和 bg / batch gen 一致：脚本按 NO_PROMPT 分支时不该只有 gen 落到 USER_ERROR
+    throw new UserError('缺少提示词。用法：pwish gen "一张白底商品图，简约风格" -i ./product.jpg', "NO_PROMPT");
+  }
 
   const model = resolveModel(args.flags.model || args.flags.m);
   const ratio = args.flags.ratio || args.flags.r || "auto";
@@ -2015,6 +2032,8 @@ async function cmdSuite(args) {
     throw new UserError(
       "--no-plan 跳过了 AI 写提示词，必须自己给卖点或提示词：--selling \"产品名 + 卖点\"",
       "NO_SELLING",
+      // 第三个参数是给 --json 消费者的修复建议（脚本/agent 看不到 stderr）
+      '加上 --selling "产品名 + 关键卖点" 重跑；或去掉 --no-plan 让 AI 自己写',
     );
   }
   const site = (args.flags.site || "amazon").toLowerCase();
@@ -2181,7 +2200,13 @@ async function cmdDetail(args) {
   const images = [].concat(args.flags.image || []);
   if (!images.length) throw new UserError('详情图需要至少 1 张商品图：pwish detail -i ./product.jpg --selling "产品名 + 卖点"');
   const selling = args.flags.selling || args._[1] || "";
-  if (!selling) throw new UserError('详情图需要卖点（AI 要据此写每个模块的文案）：--selling "简约保温杯 500ml，24h 保温"', "NO_SELLING");
+  if (!selling) {
+    throw new UserError(
+      '详情图需要卖点（AI 要据此写每个模块的文案）：--selling "简约保温杯 500ml，24h 保温"',
+      "NO_SELLING",
+      '用 --selling "产品名 + 具体卖点" 重跑',
+    );
+  }
   const site = (args.flags.site || "amazon").toLowerCase();
   if (!SUITE_SITES[site]) throw new UserError(`未知站点 ${site}，可用：${Object.keys(SUITE_SITES).join(", ")}`);
 

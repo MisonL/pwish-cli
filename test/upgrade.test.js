@@ -51,7 +51,11 @@ test("发现新版本时后台安装，并提示「下次运行生效」", async
     env: {},
     installedGlobally: true,
     fetchImpl: fetchReturning("0.21.0"),
-    install: (v) => installed.push(v),
+    install: async (v, onSpawn) => {
+      installed.push(v);
+      onSpawn?.(process.pid); // 真实 install 会在这里把 npm 的 pid 记进锁
+      return true;
+    },
   });
   assert.deepEqual(installed, ["0.21.0"]);
   assert.equal(res.upgrading, true);
@@ -365,7 +369,11 @@ test("并发升级有锁：另一个进程刚建了锁时不再启动第二次�
     env: {},
     installedGlobally: true,
     fetchImpl: fetchReturning("0.21.0"),
-    install: (v) => installed.push(v),
+    install: async (v, onSpawn) => {
+      installed.push(v);
+      onSpawn?.(process.pid); // 真实 install 会在这里把 npm 的 pid 记进锁
+      return true;
+    },
   });
   assert.deepEqual(installed, [], "锁在时不该启动安装");
   assert.equal(res.upgrading, undefined);
@@ -379,11 +387,49 @@ test("并发升级有锁：另一个进程刚建了锁时不再启动第二次�
     env: {},
     installedGlobally: true,
     fetchImpl: fetchReturning("0.21.0"),
-    install: (v) => installed.push(v),
+    install: async (v, onSpawn) => {
+      installed.push(v);
+      onSpawn?.(process.pid); // 真实 install 会在这里把 npm 的 pid 记进锁
+      return true;
+    },
   });
   assert.deepEqual(installed, ["0.21.0"], "陈旧锁应被清理后继续升级");
   assert.equal(res2.upgrading, true);
-  assert.equal(fs.existsSync(lockFile), false, "升级结束后锁要释放");
+  // 安装真跑起来了（started + 记了活着的 npm pid）：锁必须留着，
+  // 否则错开几百毫秒的第二个进程会再起一次并发的全局安装
+  const kept = JSON.parse(fs.readFileSync(lockFile, "utf8"));
+  assert.equal(typeof kept.installPid, "number", "锁里要记下正在跑的 npm pid");
+});
+
+test("安装启动了但没记下 pid：锁也不释放（否则并发安装互相覆盖）", async (t) => {
+  const cacheFile = tmpCache(t);
+  const lockFile = path.join(path.dirname(cacheFile), "upgrade.lock");
+  const res = await runUpgradeCheck({
+    current: "0.20.10",
+    cacheFile,
+    env: {},
+    installedGlobally: true,
+    fetchImpl: fetchReturning("0.21.0"),
+    // 模拟「spawn 成功但 child.pid 缺失」：没有回调
+    install: async () => true,
+  });
+  assert.equal(res.upgrading, true);
+  assert.ok(fs.existsSync(lockFile), "started 却没有 pid 时不能释放锁");
+  assert.equal(JSON.parse(fs.readFileSync(lockFile, "utf8")).installPid ?? null, null);
+});
+
+test("安装没跑起来时释放锁（否则一把死锁挡住后续所有升级）", async (t) => {
+  const cacheFile = tmpCache(t);
+  const lockFile = path.join(path.dirname(cacheFile), "upgrade.lock");
+  await runUpgradeCheck({
+    current: "0.20.10",
+    cacheFile,
+    env: {},
+    installedGlobally: true,
+    fetchImpl: fetchReturning("0.21.0"),
+    install: async () => false,
+  });
+  assert.equal(fs.existsSync(lockFile), false, "没启动就该释放");
 });
 
 test("锁在 npm 还在跑时不释放：mtime 过期也不算空闲", async (t) => {
@@ -403,7 +449,11 @@ test("锁在 npm 还在跑时不释放：mtime 过期也不算空闲", async (t)
     env: {},
     installedGlobally: true,
     fetchImpl: fetchReturning("0.21.0"),
-    install: (v) => installed.push(v),
+    install: async (v, onSpawn) => {
+      installed.push(v);
+      onSpawn?.(process.pid); // 真实 install 会在这里把 npm 的 pid 记进锁
+      return true;
+    },
   });
   assert.deepEqual(installed, [], "子进程还活着就不能启动第二次安装");
 });
@@ -444,7 +494,11 @@ test("缓存是合法但非对象的 JSON 时不抛错，照常判断升级", as
     env: {},
     installedGlobally: true,
     fetchImpl: fetchReturning("0.21.0"),
-    install: (v) => installed.push(v),
+    install: async (v, onSpawn) => {
+      installed.push(v);
+      onSpawn?.(process.pid); // 真实 install 会在这里把 npm 的 pid 记进锁
+      return true;
+    },
   });
   assert.deepEqual(installed, ["0.21.0"], "坏缓存要当成没有缓存");
   assert.equal(res.latest, "0.21.0");

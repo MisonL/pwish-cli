@@ -212,3 +212,57 @@ test("--skip-existing 把输入全过滤掉时，JSON 形状与正常路径一�
   assert.deepEqual(payload.downloadsFailed, []);
   assert.equal(payload.quota, undefined, "没建任务就没有额度差额");
 });
+
+test("-o \"~/图\" 的清单要落在展开后的目录（否则换写法重跑认不出）", async (t) => {
+  // 以前清单目录直接用 args.flags.out 原串：`-o "~/图"` 的清单键算在 <cwd>/~/图 上，
+  // 图片却落在 $HOME/图，换个写法重跑 --skip-existing 就重复提交、重复扣额度
+  const { main } = await import("../src/cli.js");
+  const { manifestPath } = await import("../src/manifest.js");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "pw-home-"));
+  const cwd = tmpDir();
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  const savedCwd = process.cwd();
+  t.after(() => {
+    process.env.HOME = saved.HOME;
+    process.env.USERPROFILE = saved.USERPROFILE;
+    process.chdir(savedCwd);
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  process.chdir(cwd);
+
+  // 只跑到「全跳过」这一步就够：清单路径会出现在提示里，同时能验证键的位置
+  const img = path.join(home, "图", "a.png");
+  fs.mkdirSync(path.join(home, "图"), { recursive: true });
+  fs.writeFileSync(img, "x");
+  const { inputFingerprint, saveManifest } = await import("../src/manifest.js");
+  const target = path.join(home, "图");
+  fs.mkdirSync(path.dirname(manifestPath(target)), { recursive: true, mode: 0o700 });
+  fs.mkdirSync(target, { recursive: true });
+  const m = { version: 1, done: {} };
+  m.done[inputFingerprint(img, "cutout")] = { at: new Date().toISOString(), tool: "cutout", file: img };
+  saveManifest(target, m);
+
+  const chunks = [];
+  const orig = process.stdout.write.bind(process.stdout);
+  process.stdout.write = (c) => {
+    chunks.push(String(c));
+    return true;
+  };
+  let code;
+  try {
+    code = await main(["batch", "cutout", dirnameOf(img), '-o', "~/图", "--skip-existing", "--json"]);
+  } finally {
+    process.stdout.write = orig;
+  }
+  const payload = JSON.parse(chunks.join(""));
+  assert.equal(code, 0, "应当全跳过");
+  assert.equal(payload.skippedExisting, 1, "清单要能被认出来（说明键算在展开后的目录上）");
+  assert.ok(!fs.existsSync(path.join(cwd, "~")), "不该在 cwd 建出字面 ~ 目录");
+});
+
+function dirnameOf(p) {
+  return p.slice(0, p.lastIndexOf("/"));
+}

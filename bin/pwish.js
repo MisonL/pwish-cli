@@ -32,6 +32,9 @@ function jsonError(err) {
       code: err?.code || err?.name || "ERROR",
       message: scrubText(String(err?.message || err)),
       ...(err?.taskIds ? { taskIds: err.taskIds } : {}),
+      // UserError 自带的修复提示要一起给：--json 的消费者（脚本/agent）拿不到 stderr，
+      // 少了这句还得回头去查 errorCodes 表
+      ...(err?.hint ? { hint: scrubText(String(err.hint)).slice(0, 300) } : {}),
     },
   };
   process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);

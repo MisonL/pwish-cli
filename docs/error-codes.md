@@ -46,8 +46,10 @@ stderr 列出已建任务 id，`--json` 下 stdout 是
 
 **`batch` 的处理清单写不进去时退 7**：图片本身处理成功，但 `--skip-existing` 下次认不出这些文件，
 重跑会重复提交、重复扣额度。`--json` 里带 `ledgerWriteFailed: true`。
+**同一批里还有失败项时退出码是 1**（失败优先），此时靠 `ledgerWriteFailed` 字段判断记账问题。
 
-**额度不足是 5，不是 2**：`QUOTA_EXCEEDED`（本地预检）和 `CREDIT_NOT_ENOUGH` /
+**额度不足是 5（批量也是）**：`batch <工具>` / `batch gen` 撞到额度会立刻停手，退出码同为 5，
+`--json` 里 `failed`/`skipped` 给出停在哪。**不是 2**：`QUOTA_EXCEEDED`（本地预检）和 `CREDIT_NOT_ENOUGH` /
 `DAILY_LIMIT_EXCEEDED`（服务端算粒/次数不足）都退 5。以前落进「参数错误 2」，
 脚本会去改参数白跑一轮；看到 5 就该换模型、等次日或升级会员，重试原命令没有意义。
 

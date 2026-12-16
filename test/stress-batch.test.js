@@ -170,7 +170,8 @@ test("额度耗尽后立即停手，剩下的任务不再打服务端", async (t
   setFetch(api.impl);
 
   const { code, out } = await runCLI(["batch", "cutout", photos, "-o", outDir, "--concurrency", "2", "--json"]);
-  assert.equal(code, 1);
+  // 额度耗尽统一给 5（与单图一致）：脚本看到 5 知道该充值/换模型，看到 1 会以为任务坏了
+  assert.equal(code, 5);
   const payload = JSON.parse(out);
   assert.ok(payload.failed >= 1, "应有失败项");
   assert.ok(payload.skipped > 0, `应有跳过的任务，实际 skipped=${payload.skipped}`);

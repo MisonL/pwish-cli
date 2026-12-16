@@ -5,6 +5,40 @@
 
 更早的版本（0.1.0 – 0.23.2）在 [CHANGELOG-archive.md](./CHANGELOG-archive.md)，保留完整历史但不进 npm 包（当前版本记录已占包体积的一半以上）。
 
+## [0.34.60] - 2026-12-16
+
+两路独立评审（代码正确性 / 文档与测试一致性）的结果，共 23 条，全部处理完。
+
+### Fixed
+
+- **下载的总预算失效**（P1）：每跳重定向都重新拿一份 `timeoutMs`，6 跳就是 6 倍，外层算好的
+  240s 形同虚设。现在整次下载共用一个截止时间
+- **`-o "~/图"` 的清单与图片落点不一致**：清单目录用了未展开的原始串，换写法重跑
+  `--skip-existing` 认不出旧记录、重复扣额度
+- **`batch gen` 全跳过的 JSON 少了 `skipped`/`downloadsFailed`**（工具批次已修，这边漏了）
+- **上传授权缺 `data` 时抛 TypeError**，且退出码落到 2；现在报 `BAD_RESPONSE`
+- **`isGlobalInstall` 把任何含 `/npm/` 段的路径当全局安装**：`~/npm/proj/node_modules/...`
+  会被误判并静默执行全局升级
+- **安装启动了却没记下 pid 时锁被提前释放**，并发安装会互相覆盖；现在只在「没启动」或
+  「pid 确认已死」时释放
+- **只读命令从不收紧配置权限**：历史遗留 0644 的 `config.json`（内含 token）一直全局可读，
+  现在读取时也纠正一次
+- **`saveConfig` 失败时把含 token 的临时文件留在配置目录**：现在删除后再抛
+- **结果地址被白名单/协议/端口拒掉时没有错误码**，被当成可重试白跑 3 轮；现在都带 `BAD_URL`
+- **批量额度耗尽退出码是 1**（单图是 5），脚本识别不到；现在统一 5
+- **超时兜底只认 `state` 不认 `status`**，刚超时那一拍会丢掉已到结果
+- `gen` 缺提示词时没有码（落到 `USER_ERROR`），与 `bg`/`batch gen` 的 `NO_PROMPT` 不一致
+
+### Added
+
+- `--json` 的错误信封现在会带 `hint`（CLI 自己的修复建议），`NO_SELLING` 已开始使用
+
+### Docs
+
+- 补齐 `--json` 字段表（`taskId`/`skipped`/`downloadsFailed`/`ledgerWriteFailed`、`history.error.code`）；
+  `quota` 的「免费工具」标记在 `toolFlags.<工具>.free`，顶层没有 `free`
+- 写明「同一批里还有失败项时退出码是 1」（记账失败同为 7 的前提）与批量额度耗尽退 5
+
 ## [0.34.59] - 2026-12-15
 
 ### Fixed

@@ -68,6 +68,12 @@ test("help --json 里能查到错误码总表", async () => {
   const { helpPayload } = await import("../src/cli.js");
   const payload = helpPayload();
   assert.ok(payload.errorCodes, "help --json 必须带 errorCodes");
-  assert.ok(Object.keys(payload.errorCodes).length >= 40);
+  // 逐一对齐：少了任意一个码都要红（以前只卡 >= 40，少 28 个也发现不了）
+  const { ERROR_CODES } = await import("../src/errors.js");
+  assert.deepEqual(
+    Object.keys(payload.errorCodes).sort(),
+    Object.keys(ERROR_CODES).sort(),
+    "help --json 的错误码总表必须与源码一致",
+  );
   assert.equal(payload.errorCodes.NO_SELLING.fix.includes("--selling"), true);
 });

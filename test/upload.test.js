@@ -241,3 +241,30 @@ test("OSS PUT 遇到网络错误重试，4xx 直接失败", async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("上传授权响应缺 data 时按 BAD_RESPONSE 报错，不是 TypeError", async (t) => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { uploadFile } = await import("../src/upload.js");
+  const { setFetch, resetFetch } = await import("../src/net.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-upnodata-"));
+  const f = path.join(dir, "a.png");
+  fs.writeFileSync(f, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  t.after(() => {
+    resetFetch();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  setFetch(async () => ({ status: 200, headers: { get: () => "application/json" }, json: async () => ({ status: 200 }) }));
+
+  const client = { request: async () => ({ data: undefined }) };
+  let err = null;
+  try {
+    await uploadFile(client, f);
+  } catch (e) {
+    err = e;
+  }
+  assert.ok(err, "应当抛错");
+  assert.equal(err.code, "BAD_RESPONSE", `应是 BAD_RESPONSE，实际 ${err.code || err.name}：${err.message}`);
+  assert.ok(!/Cannot read propert/.test(err.message), "不该是解引用产生的 TypeError");
+});
