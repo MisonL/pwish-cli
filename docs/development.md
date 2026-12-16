@@ -42,12 +42,19 @@ OAuth 形态的一次性授权码、同源/Host 防护、跨进程原子落盘�
 | `scripts/check.js` | 零依赖静态自检 |
 | `scripts/format-check.js` | 行宽、缩进、行尾、末尾换行（含 `docs/` 与 `AGENTS.md`） |
 | `scripts/pack-check.js` | 发布包守卫：体积上限、README「包约 N kB」一致性，以及**按 npm 的 files 清单拼出的产物能不能跑**（version / help --json / skill 安装 / 无 token 的纯 JSON 失败路径） |
+| `test/setup.js` | 测试隔离：切配置目录、清 `PWISH_TOKEN` |
+| `test/` | 单元与 CLI 冒烟测试 |
+
+### 代码风格约定
+
+- 导入分两组：`node:` 内置模块在前，本地 `./` 模块在后；组内不强求字母序
+- 注释写「为什么」，不写「做了什么」；`//` 后留一个空格
+- 字符串统一双引号，**只有内容本身含双引号时**才用单引号
+- 不用 emoji；缩进两个空格（`format-check` 覆盖行宽、tab、行尾与末尾换行）
 
 `.github/workflows/codeql.yml` 跑 JS/TS 的 security-and-quality 规则集（push / PR / 每周一次）。
 **处理规矩**：`src/` 与 `scripts/` 的告警要么修掉、要么在告警页按「误报」写明技术理由；
 `test/` 的告警一律按「仅在测试中使用」关闭——本地假服务本来就要按子串匹配 URL、
 往对象里写远端键名，那不是生产路径。新增告警不要放着不管：堆到几十条就没人看了。
-| `test/setup.js` | 测试隔离：切配置目录、清 `PWISH_TOKEN` |
-| `test/` | 单元与 CLI 冒烟测试 |
 
 版本与变更记录见 `CHANGELOG.md`；许可证见 `LICENSE`（MIT + 非官方工具免责声明）。

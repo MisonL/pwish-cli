@@ -117,6 +117,7 @@ pwish history / show / task / download # 历史与重下
 - 有会员/算粒账号：按 [验证状态](https://github.com/MisonL/pwish-cli/blob/main/docs/verification.md) 里的命令跑一次，把输出贴到 issue
 - 提 PR：`src/planned.js` 记录了每个预留入口缺什么；接口字段无公开文档，全靠实测
 - **不要贴 token**：`~/.config/pwish/config.json` 里的 `token` 等同于账号凭据
+- 报安全问题走 [SECURITY.md](https://github.com/MisonL/pwish-cli/blob/main/SECURITY.md) 的私密渠道，别开公开 issue
 
 ## License
 

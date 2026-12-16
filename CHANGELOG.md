@@ -5,6 +5,21 @@
 
 更早的版本（0.1.0 – 0.23.2）在 [CHANGELOG-archive.md](./CHANGELOG-archive.md)，保留完整历史但不进 npm 包（当前版本记录已占包体积的一半以上）。
 
+## [0.34.65] - 2026-12-16
+
+收尾整理：风格统一与文档结构修正。
+
+### Changed
+
+- `src/tasks.js` / `src/tools.js` / `src/upload.js` 的导入顺序统一成「`node:` 内置在前、本地模块在后」，
+  与其余模块一致；`src/cli.js` 一处注释补上 `//` 后的空格
+
+### Docs
+
+- `README.md` 的「参与」小节补上报安全问题的入口（[SECURITY.md](https://github.com/MisonL/pwish-cli/blob/main/SECURITY.md)）
+- `docs/development.md` 的文件职责表被一段文字截断（`test/setup.js` 与 `test/` 两行掉在表外），修好；
+  新增「代码风格约定」小节（导入分组、注释、引号、缩进）
+
 ## [0.34.64] - 2026-12-16
 
 第 3 轮评审（文档侧）的收尾。
