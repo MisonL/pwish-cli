@@ -65,55 +65,6 @@ test("skill 相关 flag 解析正确", () => {
   assert.equal(a.flags.dir, path.join(os.tmpdir(), "skills"));
 });
 
-test("CLI skill --install 复制内置 skill 到指定目录", async () => {
-  const { spawnSync } = await import("node:child_process");
-  const { fileURLToPath } = await import("node:url");
-  const os = await import("node:os");
-  const path = await import("node:path");
-  const fs = await import("node:fs");
-
-  const bin = fileURLToPath(new URL("../bin/pwish.js", import.meta.url));
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pwish-skill-"));
-  const r = spawnSync(process.execPath, [bin, "skill", "--install", "--dir", dir], {
-    encoding: "utf8",
-    env: isolatedEnv(),
-  });
-  assert.equal(r.status, 0);
-  const installed = fs.readFileSync(path.join(dir, "pwish", "SKILL.md"), "utf8");
-  assert.match(installed, /^---\nname: pwish/m);
-  fs.rmSync(dir, { recursive: true, force: true });
-});
-
-test("skill --install 拒绝写入符号链接目标（防止顺着链接覆盖任意文件）", async () => {
-  // 改前：existsSync/readFileSync/copyFileSync 全部跟随软链，--dir 指到不受信任的目录
-  // （里面预置了指向 ~/.bashrc 的 SKILL.md 软链）就会把内容写穿到链接目标。
-  const { spawnSync } = await import("node:child_process");
-  const { fileURLToPath } = await import("node:url");
-  const os = await import("node:os");
-  const path = await import("node:path");
-  const fs = await import("node:fs");
-
-  const bin = fileURLToPath(new URL("../bin/pwish.js", import.meta.url));
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pwish-skill-link-"));
-  const victim = path.join(dir, "victim.txt");
-  fs.writeFileSync(victim, "原始内容");
-  const skillDir = path.join(dir, "pwish");
-  fs.mkdirSync(skillDir);
-  fs.symlinkSync(victim, path.join(skillDir, "SKILL.md"));
-
-  try {
-    const r = spawnSync(process.execPath, [bin, "skill", "--install", "--dir", dir, "--force"], {
-      encoding: "utf8",
-      env: isolatedEnv(),
-    });
-    assert.notEqual(r.status, 0, "软链目标必须被拒绝");
-    assert.match(r.stderr, /符号链接/);
-    assert.equal(fs.readFileSync(victim, "utf8"), "原始内容", "链接指向的文件不能被改写");
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 test("图片工具相关 flag 解析正确", () => {
   const a = parseArgs(["bg", "./p.jpg", "--prompt", "白色台面"]);
   assert.equal(a.flags.prompt, "白色台面");
@@ -194,38 +145,4 @@ test("布尔开关重复也给提示；--json=0 --json 这种覆盖要能被发�
 test("短选项带 = 的布尔分支也记重复（-v=0 -v）", () => {
   assert.deepEqual(parseArgs(["-v=0", "-v"]).repeated, ["v"]);
   assert.deepEqual(parseArgs(["-v"]).repeated, []);
-});
-
-test("skill --install 遇到本地改动过的不覆盖：先拒绝，--force 才备份再写", async () => {
-  // 覆盖目标前必须让用户知情：本地改过的 SKILL.md 被静默冲掉等于丢工作
-  const { spawnSync } = await import("node:child_process");
-  const { fileURLToPath } = await import("node:url");
-  const os = await import("node:os");
-  const path = await import("node:path");
-  const fs = await import("node:fs");
-
-  const bin = fileURLToPath(new URL("../bin/pwish.js", import.meta.url));
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pwish-skill-exists-"));
-  const target = path.join(dir, "pwish", "SKILL.md");
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, "我自己改过的一行\n");
-  try {
-    const plain = spawnSync(process.execPath, [bin, "skill", "--install", "--dir", dir], {
-      encoding: "utf8",
-      env: isolatedEnv(),
-    });
-    assert.notEqual(plain.status, 0, "内容不同时不该直接覆盖");
-    assert.match(plain.stderr, /--force/, "要提示加 --force");
-    assert.equal(fs.readFileSync(target, "utf8"), "我自己改过的一行\n", "拒绝时原文件不动");
-
-    const forced = spawnSync(process.execPath, [bin, "skill", "--install", "--dir", dir, "--force"], {
-      encoding: "utf8",
-      env: isolatedEnv(),
-    });
-    assert.equal(forced.status, 0, forced.stderr);
-    assert.equal(fs.readFileSync(`${target}.bak`, "utf8"), "我自己改过的一行\n", "原内容要备份到 .bak");
-    assert.match(fs.readFileSync(target, "utf8"), /^---\nname: pwish/m, "新内容写进去了");
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
 });

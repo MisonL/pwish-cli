@@ -234,7 +234,7 @@ test("writeFileUnique 在 240 字节超长名上也不超文件系统上限（�
 
 test("白名单/协议/端口三条分支都带 BAD_URL，不会被当成可重试", async () => {
   const { assertSafeUrl } = await import("../src/tasks.js");
-  const { isRetryableDownloadError } = await import("../src/cli.js").catch(() => ({}));
+  const { isRetryableDownloadError } = await import("../src/cli.js");
   for (const url of ["http://aliyuncs.com/a.png", "https://aliyuncs.com:8080/a.png", "https://evil.com/a.png"]) {
     let err = null;
     try {
@@ -244,6 +244,8 @@ test("白名单/协议/端口三条分支都带 BAD_URL，不会被当成可重�
     }
     assert.ok(err, `${url} 应当被拒`);
     assert.equal(err.code, "BAD_URL", `${url} 的错误要带 BAD_URL：${err.message}`);
+    // 这才是当初「白跑 3 轮」的病根：白名单/协议/端口的拒绝必须是不可重试的
+    assert.equal(isRetryableDownloadError(err), false, `${url} 被拒后不该重试`);
   }
 });
 

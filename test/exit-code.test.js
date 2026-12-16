@@ -145,8 +145,6 @@ test("--json 模式下错误也输出机器可读 JSON（stdout），退出码�
 });
 
 test("--json=true 与 --json 一样输出错误 JSON；-- 之后的 --json 不算", async () => {
-  const repo = await import("node:path");
-  const bin = repo.join(import.meta.dirname, "..", "bin", "pwish.js");
   const env = { PWISH_TOKEN: "", PWISH_CONFIG_DIR: "/tmp/pwish-json-none", PWISH_NO_AUTO_UPGRADE: "1" };
 
   const inline = await runCLIAsync(["gen", "--json=true"], env);

@@ -5,6 +5,32 @@
 
 更早的版本（0.1.0 – 0.23.2）在 [CHANGELOG-archive.md](./CHANGELOG-archive.md)，保留完整历史但不进 npm 包（当前版本记录已占包体积的一半以上）。
 
+## [0.34.62] - 2026-12-16
+
+第 2 轮评审（复验 + 只在改动附近找新问题）的结果。
+
+### Fixed
+
+- **`batch gen` 额度耗尽仍退 1**：`quotaStopped` 在 gen 侧漏了赋值，新加的 `return 5` 是死分支
+  （上一版脚本中断导致改动没落盘）。现在 gen 与工具批次的熔断标记一致
+- `batch gen` 全跳过的 JSON 还缺 `model`（正常路径有这个字段），「同形」只补到一半
+
+### Changed
+
+- 7 处 `return json({...}), 0;` 改成两句（`json(...); return 0;`）：逗号运算符把退出码藏在副作用后面，
+  改这一行时容易误动退出码
+
+### Docs
+
+- `batch <工具>` 的字段表补 `downloadsFailed`
+- 批量退出码优先级写明：**额度耗尽 5 → 有失败项 1 → 部分成功 7 → 干净 0**
+
+### Tests
+
+- 新增 `batch gen` 额度耗尽用例（断言退 5、只建 1 个任务、其余记 skipped）
+- 白名单/协议/端口的用例补上「不可重试」断言——之前只查 `code`，退回成可重试也照样绿
+- skill 安装的三个 CLI 用例从 `args.test.js` 拆到 `test/skill-install.test.js`（可发现性）
+
 ## [0.34.61] - 2026-12-16
 
 ### Fixed

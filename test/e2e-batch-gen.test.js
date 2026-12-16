@@ -290,3 +290,49 @@ test("batch gen 全跳过时 JSON 与正常路径同形（含 skipped / download
   assert.equal(payload.skippedExisting, 1);
   assert.deepEqual(payload.downloadsFailed, []);
 });
+
+test("batch gen 额度耗尽：退出码 5（gen 侧也要熔断）", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-genquota-"));
+  const photos = path.join(dir, "photos");
+  const outDir = path.join(dir, "out");
+  fs.mkdirSync(photos);
+  for (const n of ["a.png", "b.png"]) fs.writeFileSync(path.join(photos, n), PNG);
+  t.after(() => {
+    resetFetch();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  // gen 的假服务没有 quotaErrorFor 开关，这里自己接管：建任务就回「算粒不足」
+  let creates = 0;
+  setFetch(async (url, init = {}) => {
+    const u = String(url);
+    const method = init.method || "GET";
+    const parsed = new URL(u);
+    if (u.includes("vips/all-free-counts")) return json({ status: 200, data: { vip: "0" } });
+    if (parsed.pathname.endsWith("/image/conversations")) return json({ status: 200, data: { conversation_id: "conv-1" } });
+    if (u.includes("authorizations/oss")) {
+      const body = safeJson(init.body);
+      return json({
+        status: 200,
+        data: {
+          bucket: "picwishsz",
+          endpoint: "oss-cn-shenzhen.aliyuncs.com",
+          objects: Object.fromEntries((body.filenames || []).map((n) => [n, `pub/${n}`])),
+          credential: { access_key_id: "id", access_key_secret: "sec", security_token: "tok" },
+        },
+      });
+    }
+    if (u.startsWith(OSS)) return json({ data: { resource_id: "rid" } });
+    if (parsed.pathname.endsWith("/tasks/login/image-messages") && method === "POST") {
+      creates += 1;
+      return json({ status: 15546, message: "insufficient VIP balance" });
+    }
+    throw new Error(`假服务未模拟：${method} ${u}`);
+  });
+  const res = await withEnv(() => runCLI(["batch", "gen", photos, "--prompt", "白底", "-o", outDir, "--json"]));
+  assert.equal(res.code, 5, `额度耗尽应退 5，实际 ${res.code}\n${res.out}`);
+  const payload = JSON.parse(res.out);
+  assert.ok(payload.failed >= 1, "应有失败项");
+  assert.ok(payload.skipped >= 1, "熔断后剩下的记为 skipped");
+  assert.equal(creates, 1, `额度耗尽后不该继续建任务，实际建了 ${creates} 个`);
+});
