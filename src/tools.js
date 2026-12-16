@@ -1,10 +1,10 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { UserError } from "./config.js";
 import { netFetch } from "./net.js";
 import { assertImageBytes } from "./imagebytes.js";
-import os from "node:os";
-import path from "node:path";
 import { uploadFile, uploadFiles } from "./upload.js";
 import { pollTracked, assertSafeUrl, trackTaskId } from "./tasks.js";
 

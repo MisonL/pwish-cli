@@ -1,9 +1,9 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { UserError } from "./config.js";
 import { ApiError } from "./api.js";
 import { netFetch } from "./net.js";
-import fs from "node:fs";
-import path from "node:path";
 
 const MIME = {
   ".png": "image/png",

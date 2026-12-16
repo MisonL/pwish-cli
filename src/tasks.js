@@ -1,10 +1,10 @@
 import fs from "node:fs";
+import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { scrubText } from "./redact.js";
 import { netFetch } from "./net.js";
 import { sanitizeName, fitName } from "./filename.js";
 import { assertImageBytes, sniffImageExt } from "./imagebytes.js";
-import path from "node:path";
-import { randomBytes } from "node:crypto";
 
 /** 轮询直到任务完成；返回后端最终 data。 */
 /**

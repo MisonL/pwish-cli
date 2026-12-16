@@ -516,7 +516,7 @@ function cmdSkill(args) {
   if (args.flags.install) {
     // 目录先创建，再解析真实路径：后面的所有判断和写入都必须基于解析后的路径。
     // 不解析的话，`--dir` 指到一个预置了软链的目录就能把 SKILL.md 写到软链目标
-    //（~/.bashrc、~/.ssh/authorized_keys 之类），因为 existsSync/readFileSync/copyFileSync
+    // （~/.bashrc、~/.ssh/authorized_keys 之类），因为 existsSync/readFileSync/copyFileSync
     // 全都跟随软链。--dir 的值可能来自不受信任的上下文（文档里就引导 agent 传它）。
     fs.mkdirSync(targetDir, { recursive: true });
     const realDir = fs.realpathSync(targetDir);
