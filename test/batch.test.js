@@ -253,7 +253,7 @@ test("-o \"~/图\" 的清单要落在展开后的目录（否则换写法重跑�
   };
   let code;
   try {
-    code = await main(["batch", "cutout", dirnameOf(img), '-o', "~/图", "--skip-existing", "--json"]);
+    code = await main(["batch", "cutout", path.dirname(img), "-o", "~/图", "--skip-existing", "--json"]);
   } finally {
     process.stdout.write = orig;
   }
@@ -262,7 +262,3 @@ test("-o \"~/图\" 的清单要落在展开后的目录（否则换写法重跑�
   assert.equal(payload.skippedExisting, 1, "清单要能被认出来（说明键算在展开后的目录上）");
   assert.ok(!fs.existsSync(path.join(cwd, "~")), "不该在 cwd 建出字面 ~ 目录");
 });
-
-function dirnameOf(p) {
-  return p.slice(0, p.lastIndexOf("/"));
-}
